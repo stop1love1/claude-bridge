@@ -32,6 +32,15 @@ import type {
 import type { SchedulerStatus } from "../scheduler";
 import type { ActivePipelineRun } from "../pipelineEngine";
 
+
+/** Mirrors libs/confidenceConfig's ConfidenceGateConfig. */
+export interface ConfidenceSettings {
+  enabled: boolean;
+  threshold: number;
+  /** Also hold worktree-mode runs; off, they only record their score. */
+  holdWorktree: boolean;
+}
+
 export type ReqOpts = { signal?: AbortSignal };
 
 /** Every role write answers with the fresh registry, so callers never refetch. */
@@ -613,9 +622,9 @@ export const api = {
       { method: "POST", body: JSON.stringify({ action }) },
     ),
   confidenceSettings: (opts?: ReqOpts) =>
-    req<{ enabled: boolean; threshold: number }>(`/settings/confidence`, { signal: opts?.signal }),
-  updateConfidenceSettings: (patch: { enabled?: boolean; threshold?: number }) =>
-    req<{ enabled: boolean; threshold: number }>(`/settings/confidence`, {
+    req<ConfidenceSettings>(`/settings/confidence`, { signal: opts?.signal }),
+  updateConfidenceSettings: (patch: Partial<ConfidenceSettings>) =>
+    req<ConfidenceSettings>(`/settings/confidence`, {
       method: "PUT",
       body: JSON.stringify(patch),
     }),

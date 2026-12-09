@@ -3,6 +3,7 @@ import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   readMeta,
+  setIntake,
   subscribeMetaAll,
   withTaskLock,
   writeMeta,
@@ -210,6 +211,24 @@ export async function startWorkflowRun(workflowId: string): Promise<{ taskId: st
     };
     writeMeta(dir, meta);
   });
+  // A workflow IS the plan: the operator wrote its stages and prompts. Left at
+  // intake "none", the plan gate (on by default) refused the first mutating
+  // stage with a 423 — blocking the pipeline — and kicked a coordinator into
+  // planning the task's placeholder body. Only the operator can define or
+  // start a workflow, so record the run as approved by them.
+  try {
+    await setIntake(dir, {
+      status: "approved",
+      summary: `Workflow "${wf.name}": ${snapshotStages(snapshot)}`,
+      submittedBy: { kind: "operator", label: "workflow" },
+      approvedBy: { kind: "operator", label: "workflow", at: now },
+    });
+  } catch (e) {
+    logWarn("pipeline", "could not pre-approve the plan gate", {
+      taskId: task.id,
+      error: (e as Error).message,
+    });
+  }
   await updateTask(task.id, { section: "DOING" }).catch(() => {});
   recordWorkflowFire(wf.id, task.id, Date.now());
 

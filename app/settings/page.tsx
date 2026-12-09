@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { api, type ProfileStoreView } from "@/libs/client/api";
 import { relativeTime } from "@/libs/client/time";
+import { commitNumberDraft } from "@/libs/client/numberDraft";
 import type { CustomRoleDef, RoleSpec } from "@/libs/client/types";
 import { usePushSubscribe } from "@/libs/client/usePushSubscribe";
 import { HeaderShell } from "../_components/HeaderShell";
@@ -72,6 +73,52 @@ function clampMinChars(input: string): number {
   return i;
 }
 
+/**
+ * A numeric setting saved on blur. Holds the raw text while you type, so the
+ * field can be cleared and retyped; on blur a blank or invalid entry snaps
+ * back to the saved value, and only a real change is saved.
+ */
+function NumberSetting({
+  id,
+  value,
+  min,
+  max,
+  disabled,
+  onCommit,
+}: {
+  id: string;
+  value: number;
+  min: number;
+  max: number;
+  disabled?: boolean;
+  onCommit: (next: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  // Follow the saved value when it changes from outside (load, save result):
+  // reset during render, the pattern React recommends over an effect.
+  const [syncedValue, setSyncedValue] = useState(value);
+  if (syncedValue !== value) {
+    setSyncedValue(value);
+    setDraft(String(value));
+  }
+  return (
+    <Input
+      id={id}
+      type="number"
+      min={min}
+      max={max}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        const next = commitNumberDraft(draft, value, min, max);
+        if (next === null) setDraft(String(value));
+        else onCommit(next);
+      }}
+      disabled={disabled}
+    />
+  );
+}
+
 function SettingsPage() {
   return (
     <div className="flex flex-col h-screen">
@@ -83,12 +130,14 @@ function SettingsPage() {
             <h2 className="text-base sm:text-lg font-semibold">Settings</h2>
           </div>
           <p className="text-[11px] sm:text-xs text-muted-foreground mt-4">
-            Per-machine configuration stored in{" "}
-            <code className="font-mono text-foreground">
-              ~/.claude/bridge.json
-            </code>
-            . Outside the project tree so version updates can&apos;t overwrite
-            your bot tokens / detection mode.
+            Per-machine configuration, kept in two places. Public URL, trusted
+            devices, scope detection, repo-profile mode and Telegram live in{" "}
+            <code className="font-mono text-foreground">~/.claude/bridge.json</code>,
+            outside the project tree. The planning gate, confidence gate,
+            auto-queue, custom roles, profile cache and push subscriptions live
+            in <code className="font-mono text-foreground">.bridge-state/</code>{" "}
+            inside the bridge folder: gitignored, so updates leave them alone,
+            but a fresh clone starts without them.
           </p>
 
           <SettingsGroup title="Access" hint="who can reach this bridge, and at what address">
@@ -647,14 +696,12 @@ function PlanGateSettingsSection() {
 
           <div className="grid gap-1.5">
             <Label htmlFor="gate-rounds">Max clarify rounds</Label>
-            <Input
+            <NumberSetting
               id="gate-rounds"
-              type="number"
               min={1}
               max={10}
-              value={String(maxClarifyRounds)}
-              onChange={(e) => setMaxClarifyRounds(Math.max(1, Math.floor(Number(e.target.value) || 1)))}
-              onBlur={() => save({ maxClarifyRounds })}
+              value={maxClarifyRounds}
+              onCommit={(n) => save({ maxClarifyRounds: n })}
               disabled={saving}
             />
             <p className="text-[11px] text-muted-foreground">
@@ -1101,9 +1148,13 @@ function RolesSettingsSection() {
   );
 }
 
+// Mirrors DEFAULTS in libs/confidenceConfig (a server module this client page can't import).
+const CONFIDENCE_DEFAULT_THRESHOLD = 70;
+
 function ConfidenceSettingsSection() {
   const [enabled, setEnabled] = useState(true);
   const [threshold, setThreshold] = useState(70);
+  const [holdWorktree, setHoldWorktree] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const toast = useToast();
@@ -1116,6 +1167,7 @@ function ConfidenceSettingsSection() {
         if (ac.signal.aborted) return;
         setEnabled(s.enabled);
         setThreshold(s.threshold);
+        setHoldWorktree(s.holdWorktree);
       } catch (e) {
         if (ac.signal.aborted) return;
         toast("error", (e as Error).message);
@@ -1126,12 +1178,13 @@ function ConfidenceSettingsSection() {
     return () => ac.abort();
   }, [toast]);
 
-  const save = async (patch: { enabled?: boolean; threshold?: number }) => {
+  const save = async (patch: { enabled?: boolean; threshold?: number; holdWorktree?: boolean }) => {
     setSaving(true);
     try {
       const next = await api.updateConfidenceSettings(patch);
       setEnabled(next.enabled);
       setThreshold(next.threshold);
+      setHoldWorktree(next.holdWorktree);
       toast("success", "Confidence gate saved");
     } catch (e) {
       toast("error", (e as Error).message);
@@ -1145,13 +1198,15 @@ function ConfidenceSettingsSection() {
       title="Confidence gate"
       icon={<ShieldCheck size={14} />}
       summary={loading ? "…" : enabled ? `hold below ${threshold}` : "off"}
-      changed={enabled}
+      // "Changed from the default" — and the default is on, at 70, worktrees not held.
+      changed={!loading && (!enabled || threshold !== CONFIDENCE_DEFAULT_THRESHOLD || holdWorktree)}
     >
       <p className="text-[11px] text-muted-foreground mb-4">
         After the quality gates pass, the bridge scores each run 0–100 from the gate results
         (verify, claim-vs-diff, style, semantic panel). Below the threshold it <strong>holds
         the outward action</strong> (push / merge / PR) and flags the run for your review —
-        the local commit still lands. Worktree-mode runs record the score but aren&apos;t held.
+        the local commit still lands. Worktree-mode runs only record their score unless
+        you turn on holding them below.
       </p>
 
       {loading ? (
@@ -1180,20 +1235,38 @@ function ConfidenceSettingsSection() {
 
           <div className="grid gap-1.5">
             <Label htmlFor="conf-threshold">Threshold (0–100)</Label>
-            <Input
+            <NumberSetting
               id="conf-threshold"
-              type="number"
               min={0}
               max={100}
-              value={String(threshold)}
-              onChange={(e) => setThreshold(Math.max(0, Math.min(100, Math.floor(Number(e.target.value) || 0))))}
-              onBlur={() => save({ threshold })}
+              value={threshold}
+              onCommit={(n) => save({ threshold: n })}
               disabled={saving || !enabled}
             />
             <p className="text-[11px] text-muted-foreground">
               Runs scoring below this hold their outward action. Default 70.
             </p>
           </div>
+
+          <button
+            type="button"
+            onClick={() => save({ holdWorktree: !holdWorktree })}
+            disabled={saving || !enabled}
+            aria-pressed={holdWorktree}
+            className={`text-left rounded-md border p-3 transition-colors disabled:opacity-50 ${
+              holdWorktree ? "border-primary/40 bg-primary/5" : "border-border hover:border-primary/30 hover:bg-accent/30"
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <span className={`inline-flex h-3.5 w-3.5 rounded-full border ${holdWorktree ? "border-primary bg-primary" : "border-border bg-transparent"}`} aria-hidden />
+              <span className="text-sm font-medium">Also hold worktree runs {holdWorktree ? "(on)" : "(off)"}</span>
+            </div>
+            <p className="mt-1 ml-5 text-[11px] text-muted-foreground">
+              {holdWorktree
+                ? "A low-scoring worktree run keeps its worktree and waits for you instead of merging back."
+                : "Worktree runs merge back whatever they score; the score is only recorded."}
+            </p>
+          </button>
         </div>
       )}
     </SettingsCard>
@@ -1282,14 +1355,12 @@ function AutoQueueSettingsSection() {
 
           <div className="grid gap-1.5">
             <Label htmlFor="auto-queue-max">Max concurrent coordinators</Label>
-            <Input
+            <NumberSetting
               id="auto-queue-max"
-              type="number"
               min={1}
               max={20}
-              value={String(maxConcurrent)}
-              onChange={(e) => setMaxConcurrent(Math.max(1, Math.min(20, Math.floor(Number(e.target.value) || 1))))}
-              onBlur={() => save({ maxConcurrent })}
+              value={maxConcurrent}
+              onCommit={(n) => save({ maxConcurrent: n })}
               disabled={saving || !enabled}
             />
             <p className="text-[11px] text-muted-foreground">
