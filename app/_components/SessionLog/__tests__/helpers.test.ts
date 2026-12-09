@@ -14,6 +14,10 @@ import {
   formatEntryTime,
   entryPlainText,
   pruneOptimistic,
+  collapseToolOutput,
+  OUTPUT_HEAD_LINES,
+  OUTPUT_TAIL_LINES,
+  OUTPUT_MAX_CHARS,
   type LogEntry,
   type AskUserQuestion,
 } from "../helpers";
@@ -383,5 +387,47 @@ describe("pruneOptimistic", () => {
       message: { content: [{ type: "tool_result", content: "hello" }] },
     };
     expect(pruneOptimistic(prev, [toolResult])).toBe(prev);
+  });
+});
+
+describe("collapseToolOutput", () => {
+  const numbered = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n");
+
+  it("leaves short output alone", () => {
+    expect(collapseToolOutput("ok\ndone")).toEqual({ collapsed: false, text: "ok\ndone" });
+  });
+
+  it("does not hide a single line — that saves nothing", () => {
+    const text = numbered(OUTPUT_HEAD_LINES + OUTPUT_TAIL_LINES + 1);
+    expect(collapseToolOutput(text).collapsed).toBe(false);
+  });
+
+  it("keeps the head AND the tail, counting only the lines hidden between", () => {
+    const out = collapseToolOutput(numbered(30));
+    expect(out).toEqual({
+      collapsed: true,
+      head: numbered(OUTPUT_HEAD_LINES),
+      tail: ["line 28", "line 29", "line 30"].slice(-OUTPUT_TAIL_LINES).join("\n"),
+      hiddenLines: 30 - OUTPUT_HEAD_LINES - OUTPUT_TAIL_LINES,
+      hiddenChars: 0,
+    });
+  });
+
+  it("shows a test runner's verdict, which comes last", () => {
+    const text = [...Array.from({ length: 20 }, () => "    at startTests (runner.js:1271:3)"),
+      " Test Files  3 failed | 161 passed (164)", "      Tests  3 failed | 2209 passed (2213)"].join("\n");
+    const out = collapseToolOutput(text);
+    expect(out.collapsed && out.tail).toContain("2209 passed");
+  });
+
+  it("cuts one huge line by characters", () => {
+    const text = "x".repeat(OUTPUT_MAX_CHARS + 250);
+    expect(collapseToolOutput(text)).toEqual({
+      collapsed: true,
+      head: "x".repeat(OUTPUT_MAX_CHARS),
+      tail: "",
+      hiddenLines: 0,
+      hiddenChars: 250,
+    });
   });
 });

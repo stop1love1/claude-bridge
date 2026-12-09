@@ -173,7 +173,7 @@ const LogRow = memo(function LogRow({
 
   type Renderable =
     | { kind: "text"; text: string }
-    | { kind: "thinking"; text: string }
+    | { kind: "thinking"; text: string; redacted?: boolean }
     | { kind: "tool_use"; block: ContentBlock };
   const merged: Renderable[] = [];
   for (const b of blocks) {
@@ -186,6 +186,9 @@ const LogRow = memo(function LogRow({
       }
     } else if (b.type === "thinking" && typeof b.thinking === "string") {
       merged.push({ kind: "thinking", text: b.thinking });
+    } else if (b.type === "redacted_thinking") {
+      // Was dropped on the floor before: the row lost its "Thought for" line.
+      merged.push({ kind: "thinking", text: "", redacted: true });
     } else if (b.type === "tool_use") {
       merged.push({ kind: "tool_use", block: b });
     }
@@ -209,7 +212,7 @@ const LogRow = memo(function LogRow({
     <div className="group my-2 space-y-1">
       {merged.map((m, i) => {
         if (m.kind === "text") return <TextBlockView key={i} text={m.text} role="assistant" />;
-        if (m.kind === "thinking") return <ThinkingBlockView key={i} text={m.text} durationSec={thoughtDurationSec} />;
+        if (m.kind === "thinking") return <ThinkingBlockView key={i} text={m.text} redacted={m.redacted} durationSec={thoughtDurationSec} />;
         return (
           <ToolUseView
             key={i}

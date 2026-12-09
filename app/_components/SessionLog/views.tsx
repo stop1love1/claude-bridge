@@ -38,6 +38,7 @@ import {
   stringifyResult,
   stripSystemTags,
   summarizeInput,
+  collapseToolOutput,
   type ContentBlock,
   type ParsedAttachment,
 } from "./helpers";
@@ -312,17 +313,28 @@ export function formatThoughtSeconds(seconds: number): string {
 export function ThinkingBlockView({
   text,
   durationSec,
+  redacted = false,
 }: {
   text: string;
   durationSec?: number;
+  /** A `redacted_thinking` block: the content was withheld, not just unstored. */
+  redacted?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const hasContent = text.trim().length > 0;
+  const hasContent = !redacted && text.trim().length > 0;
   const durLabel = durationSec ? formatThoughtSeconds(durationSec) : "";
   const headLabel = durLabel ? `Thought for ${durLabel}` : "Thought";
+  // An empty `thinking` block is the norm: the transcript keeps only the
+  // signature, not the text. That is not a redaction — only a
+  // `redacted_thinking` block is.
   const hint = hasContent
     ? `${text.length.toLocaleString()} chars`
-    : "redacted";
+    : redacted
+      ? "redacted"
+      : "hidden";
+  const unavailableTitle = redacted
+    ? "This thinking was redacted"
+    : "The thinking text is not saved in the session transcript";
   return (
     <div className="my-1">
       <button
@@ -330,7 +342,7 @@ export function ThinkingBlockView({
         className={`inline-flex items-center gap-1 text-[10.5px] text-fg-dim italic ${
           hasContent ? "hover:text-foreground cursor-pointer" : "cursor-default"
         }`}
-        title={hasContent ? "Toggle chain-of-thought" : "Thinking content is not available"}
+        title={hasContent ? "Toggle chain-of-thought" : unavailableTitle}
         aria-expanded={open}
       >
         {hasContent
@@ -375,8 +387,8 @@ function ToolIOView({
 
   const inLines = input.split("\n");
   const inLong = inLines.length > 1 || input.length > 160;
-  const outLines = outText.split("\n");
-  const outLong = outLines.length > 6 || outText.length > 600;
+  const outView = collapseToolOutput(outText);
+  const outLong = outView.collapsed;
 
   const row = "flex items-start gap-2 px-2 py-1.5";
   const label =
@@ -427,9 +439,18 @@ function ToolIOView({
                       result.is_error ? "text-destructive/90" : "text-muted-foreground",
                     )}
                   >
-                    {openOut || !outLong ? outText : outLines.slice(0, 6).join("\n")}
-                    {!openOut && outLong && (
-                      <span className="opacity-60"> … {outLines.length} lines</span>
+                    {openOut || !outView.collapsed ? (
+                      outText
+                    ) : (
+                      <>
+                        {outView.head}
+                        <span className="block opacity-60 select-none">
+                          {outView.hiddenLines > 0
+                            ? `… +${outView.hiddenLines} line${outView.hiddenLines === 1 ? "" : "s"}`
+                            : `… +${outView.hiddenChars.toLocaleString()} chars`}
+                        </span>
+                        {outView.tail}
+                      </>
                     )}
                   </pre>
                 </button>

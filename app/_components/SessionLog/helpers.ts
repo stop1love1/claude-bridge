@@ -348,3 +348,40 @@ export function pruneOptimistic(prev: LogEntry[], arrived: LogEntry[]): LogEntry
   });
   return next.length === prev.length ? prev : next;
 }
+
+export const OUTPUT_HEAD_LINES = 4;
+export const OUTPUT_TAIL_LINES = 3;
+export const OUTPUT_MAX_CHARS = 600;
+
+export type CollapsedOutput =
+  | { collapsed: false; text: string }
+  | { collapsed: true; head: string; tail: string; hiddenLines: number; hiddenChars: number };
+
+/**
+ * How a long tool result reads before it is expanded: the first and the last
+ * few lines with the count of what lies between, the way Claude Code shows
+ * it. Keeping the tail matters — test runners, builds and linters print their
+ * verdict last, so a head-only preview shows the noise and hides the result.
+ * A result that is long only because of one huge line is cut by characters.
+ */
+export function collapseToolOutput(text: string): CollapsedOutput {
+  const lines = text.split("\n");
+  const fitsLines = lines.length <= OUTPUT_HEAD_LINES + OUTPUT_TAIL_LINES + 1;
+  if (fitsLines && text.length <= OUTPUT_MAX_CHARS) return { collapsed: false, text };
+  if (fitsLines) {
+    return {
+      collapsed: true,
+      head: text.slice(0, OUTPUT_MAX_CHARS),
+      tail: "",
+      hiddenLines: 0,
+      hiddenChars: text.length - OUTPUT_MAX_CHARS,
+    };
+  }
+  return {
+    collapsed: true,
+    head: lines.slice(0, OUTPUT_HEAD_LINES).join("\n"),
+    tail: lines.slice(-OUTPUT_TAIL_LINES).join("\n"),
+    hiddenLines: lines.length - OUTPUT_HEAD_LINES - OUTPUT_TAIL_LINES,
+    hiddenChars: 0,
+  };
+}
