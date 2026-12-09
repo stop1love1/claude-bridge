@@ -199,6 +199,9 @@ Set these before `bun run start` to point the bridge at a non-default host or po
 | `BRIDGE_URL` | `http://localhost:$BRIDGE_PORT` | Public origin spawned children & webhooks call back to. Set this when reverse-proxying or running behind a hostname. |
 | `NODE_ENV` | `production` (set by `bun run start`) | Enables secure cookies. |
 | `BRIDGE_DEMO_MODE` | unset | When `1`, runs in landing-page-only mode (see [Deployment](#-deployment)). |
+| `BRIDGE_CHILD_MAX_BUDGET_USD` | unset | Dollar cap passed as `--max-budget-usd` to every unattended (`bypassPermissions`) spawn. It applies per process, so each retry gets its own cap. A run that hits it fails. |
+| `BRIDGE_FALLBACK_MODEL` | unset | One model passed as `--fallback-model` to every spawn, used when the main model is overloaded. It is skipped when it equals the run's own model. |
+| `BRIDGE_CHILD_SETTING_SOURCES` | unset | Passed as `--setting-sources` to every unattended (`bypassPermissions`) spawn. For example, `project,local` keeps your `~/.claude` settings (global hooks, plugins) out of dispatched agents. If any entry is unknown, the flag is not passed. |
 
 For a long-running deploy, run `bun run start` under a process supervisor
 (`systemd`, `pm2`, Docker, …) so it restarts cleanly on reboot. On Windows,

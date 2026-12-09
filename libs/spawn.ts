@@ -20,6 +20,24 @@ export interface ChatSettings {
    */
   clearModel?: boolean;
   disallowedTools?: string[];
+  /**
+   * `--max-budget-usd` for this process. Unset falls back to
+   * `BRIDGE_CHILD_MAX_BUDGET_USD`, but only for `bypassPermissions` spawns —
+   * the unattended ones nobody is watching the spend of.
+   */
+  maxBudgetUsd?: number;
+  /** `--json-schema`: the run's final answer lands in the result's `structured_output`. */
+  jsonSchema?: Record<string, unknown>;
+  /**
+   * `--name`: the label `claude --resume` shows for this session, so a bridge
+   * run can be found from a terminal. Build it with `sessionLabel`.
+   */
+  sessionName?: string;
+}
+
+/** "<role> · <taskId>" — the `--name` every bridge-dispatched session gets. */
+export function sessionLabel(role: string, taskId: string): string {
+  return `${role} · ${taskId}`;
 }
 
 export type CliEffort = "low" | "medium" | "high" | "xhigh" | "max";
@@ -42,6 +60,43 @@ export function resolveEffort(
 
 const TOOL_NAME_RE = /^[A-Za-z][A-Za-z0-9_]*(\([^)]*\))?$/;
 
+function isPositiveAmount(n: unknown): n is number {
+  return typeof n === "number" && Number.isFinite(n) && n > 0;
+}
+
+// Read per call, not at import, so a restart is the only thing needed to
+// change them and tests can set them per case.
+function childBudgetFromEnv(): number | undefined {
+  const n = Number(process.env.BRIDGE_CHILD_MAX_BUDGET_USD);
+  return isPositiveAmount(n) ? n : undefined;
+}
+
+const SETTING_SOURCES = new Set(["user", "project", "local"]);
+
+// e.g. "project,local" keeps the operator's ~/.claude settings (global hooks,
+// plugins) out of unattended children. Any unknown entry disables the flag
+// rather than passing the CLI something it rejects on every spawn.
+function childSettingSourcesFromEnv(): string | undefined {
+  const raw = process.env.BRIDGE_CHILD_SETTING_SOURCES?.trim();
+  if (!raw) return undefined;
+  const parts = raw.split(",").map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 0 || !parts.every((p) => SETTING_SOURCES.has(p))) return undefined;
+  return [...new Set(parts)].join(",");
+}
+
+const SESSION_NAME_MAX = 100;
+
+function cleanSessionName(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const s = raw.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, SESSION_NAME_MAX);
+  return s || undefined;
+}
+
+function fallbackModelFromEnv(): string | undefined {
+  const m = process.env.BRIDGE_FALLBACK_MODEL?.trim();
+  return isValidModel(m) ? m : undefined;
+}
+
 function settingsArgs(s: ChatSettings | undefined): string[] {
   const args: string[] = [];
   if (!s) return args;
@@ -49,6 +104,22 @@ function settingsArgs(s: ChatSettings | undefined): string[] {
   const { cliEffort } = resolveEffort(s.effort);
   if (cliEffort) args.push("--effort", cliEffort);
   if (isValidModel(s.model)) args.push("--model", s.model);
+  // The CLI refuses a fallback equal to the main model, so skip it then.
+  const fallback = fallbackModelFromEnv();
+  if (fallback && fallback !== s.model) args.push("--fallback-model", fallback);
+  const budget =
+    s.maxBudgetUsd ??
+    (s.mode === "bypassPermissions" ? childBudgetFromEnv() : undefined);
+  if (isPositiveAmount(budget)) args.push("--max-budget-usd", String(budget));
+  if (s.jsonSchema && typeof s.jsonSchema === "object") {
+    args.push("--json-schema", JSON.stringify(s.jsonSchema));
+  }
+  const name = cleanSessionName(s.sessionName);
+  if (name) args.push("--name", name);
+  if (s.mode === "bypassPermissions") {
+    const sources = childSettingSourcesFromEnv();
+    if (sources) args.push("--setting-sources", sources);
+  }
   if (Array.isArray(s.disallowedTools) && s.disallowedTools.length > 0) {
     const clean = s.disallowedTools.filter(
       (t) => typeof t === "string" && TOOL_NAME_RE.test(t),
@@ -98,6 +169,17 @@ export function encodeUserMessage(text: string): string {
   );
 }
 
+// `structured_output` from a `--json-schema` run's result event, kept until
+// the caller takes it once the process has exited.
+const structuredOutputs = new Map<string, unknown>();
+
+/** Returns and forgets the structured output of a finished `--json-schema` run. */
+export function takeStructuredOutput(sessionId: string): unknown {
+  const v = structuredOutputs.get(sessionId);
+  structuredOutputs.delete(sessionId);
+  return v ?? null;
+}
+
 interface StreamParseState {
   currentMessageId: string | null;
 }
@@ -121,7 +203,12 @@ function handleStreamLine(
   if (!evt || typeof evt !== "object") return false;
   const e = evt as Record<string, unknown>;
 
-  if (e.type === "result") return true;
+  if (e.type === "result") {
+    if (e.structured_output !== undefined && e.structured_output !== null) {
+      structuredOutputs.set(sessionId, e.structured_output);
+    }
+    return true;
+  }
 
   if (e.type === "system") {
     if (e.subtype === "status" && typeof e.status === "string") {
@@ -328,7 +415,10 @@ export function buildCoordinatorArgs(opts: SpawnOpts, sessionId: string): string
     ...(opts.systemPromptFile
       ? ["--append-system-prompt-file", opts.systemPromptFile]
       : []),
-    ...settingsArgs(opts.settings),
+    ...settingsArgs({
+      sessionName: sessionLabel(opts.role, opts.taskId),
+      ...opts.settings,
+    }),
     ...streamingArgs(),
     "-p",
   ];

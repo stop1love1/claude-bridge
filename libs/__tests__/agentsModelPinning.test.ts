@@ -84,6 +84,7 @@ function fakeChild() {
 }
 
 vi.mock("../spawn", () => ({
+  sessionLabel: (role: string, taskId: string) => `${role} · ${taskId}`,
   spawnFreeSession: (
     _cwd: string,
     _prompt: string,

@@ -10,6 +10,7 @@ import {
   buildResumeArgs,
   denyTaskToolNames,
   resolveEffort,
+  sessionLabel,
 } from "../spawn";
 import { ULTRACODE_DIRECTIVE, withUltracodeDirective } from "../systemPrompt";
 import { appendRun, createMeta, readMeta, updateRun } from "../meta";
@@ -458,5 +459,113 @@ describe("withUltracodeDirective", () => {
     const content = readFileSync(path!, "utf8");
     expect(content).toContain("<bridge-ultracode>");
     expect(content).toBe(ULTRACODE_DIRECTIVE);
+  });
+});
+
+describe("budget / fallback / json-schema flags", () => {
+  const ENV_KEYS = ["BRIDGE_CHILD_MAX_BUDGET_USD", "BRIDGE_FALLBACK_MODEL"] as const;
+  const saved: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    for (const k of ENV_KEYS) {
+      saved[k] = process.env[k];
+      delete process.env[k];
+    }
+    return () => {
+      for (const k of ENV_KEYS) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+    };
+  });
+
+  const flagValue = (args: string[], flag: string) => {
+    const i = args.indexOf(flag);
+    return i === -1 ? undefined : args[i + 1];
+  };
+
+  it("adds none of them by default", () => {
+    const args = buildFreeSessionArgs({ settings: { mode: "bypassPermissions" } }, "id");
+    expect(args).not.toContain("--max-budget-usd");
+    expect(args).not.toContain("--fallback-model");
+    expect(args).not.toContain("--json-schema");
+  });
+
+  it("applies the env budget only to bypassPermissions spawns", () => {
+    process.env.BRIDGE_CHILD_MAX_BUDGET_USD = "2.5";
+    const headless = buildFreeSessionArgs({ settings: { mode: "bypassPermissions" } }, "id");
+    const attended = buildFreeSessionArgs({ settings: { mode: "default" } }, "id");
+    expect(flagValue(headless, "--max-budget-usd")).toBe("2.5");
+    expect(attended).not.toContain("--max-budget-usd");
+  });
+
+  it("an explicit maxBudgetUsd wins over the env and works in any mode", () => {
+    process.env.BRIDGE_CHILD_MAX_BUDGET_USD = "2.5";
+    const args = buildFreeSessionArgs({ settings: { mode: "default", maxBudgetUsd: 1 } }, "id");
+    expect(flagValue(args, "--max-budget-usd")).toBe("1");
+  });
+
+  it("ignores a budget that is not a positive number", () => {
+    process.env.BRIDGE_CHILD_MAX_BUDGET_USD = "abc";
+    const args = buildFreeSessionArgs({ settings: { mode: "bypassPermissions", maxBudgetUsd: 0 } }, "id");
+    expect(args).not.toContain("--max-budget-usd");
+  });
+
+  it("passes the env fallback model unless it equals the main model or is invalid", () => {
+    process.env.BRIDGE_FALLBACK_MODEL = "sonnet";
+    expect(flagValue(buildFreeSessionArgs({ settings: { model: "opus" } }, "id"), "--fallback-model")).toBe("sonnet");
+    expect(buildFreeSessionArgs({ settings: { model: "sonnet" } }, "id")).not.toContain("--fallback-model");
+    process.env.BRIDGE_FALLBACK_MODEL = "bad model; rm";
+    expect(buildFreeSessionArgs({ settings: {} }, "id")).not.toContain("--fallback-model");
+  });
+
+  it("serializes jsonSchema into --json-schema", () => {
+    const schema = { type: "object", required: ["verdict"] };
+    const args = buildFreeSessionArgs({ settings: { jsonSchema: schema } }, "id");
+    expect(JSON.parse(flagValue(args, "--json-schema")!)).toEqual(schema);
+  });
+});
+
+describe("--name and --setting-sources", () => {
+  const KEY = "BRIDGE_CHILD_SETTING_SOURCES";
+  beforeEach(() => {
+    const prev = process.env[KEY];
+    delete process.env[KEY];
+    return () => {
+      if (prev === undefined) delete process.env[KEY];
+      else process.env[KEY] = prev;
+    };
+  });
+
+  const flagValue = (args: string[], flag: string) => {
+    const i = args.indexOf(flag);
+    return i === -1 ? undefined : args[i + 1];
+  };
+
+  it("names coordinator sessions after role and task", () => {
+    const args = buildCoordinatorArgs({ role: "coordinator", taskId: "t_1", prompt: "p" }, "id");
+    expect(flagValue(args, "--name")).toBe(sessionLabel("coordinator", "t_1"));
+  });
+
+  it("passes a free session's name, stripped of control characters", () => {
+    const args = buildFreeSessionArgs({ settings: { sessionName: "coder\n· t_1" } }, "id");
+    expect(flagValue(args, "--name")).toBe("coder · t_1");
+  });
+
+  it("omits --name when none is given", () => {
+    expect(buildFreeSessionArgs({ settings: {} }, "id")).not.toContain("--name");
+  });
+
+  it("applies setting sources only to bypassPermissions spawns", () => {
+    process.env[KEY] = "project, local";
+    const headless = buildFreeSessionArgs({ settings: { mode: "bypassPermissions" } }, "id");
+    const attended = buildFreeSessionArgs({ settings: { mode: "default" } }, "id");
+    expect(flagValue(headless, "--setting-sources")).toBe("project,local");
+    expect(attended).not.toContain("--setting-sources");
+  });
+
+  it("drops the flag entirely when any source is unknown", () => {
+    process.env[KEY] = "project,global";
+    const args = buildFreeSessionArgs({ settings: { mode: "bypassPermissions" } }, "id");
+    expect(args).not.toContain("--setting-sources");
   });
 });

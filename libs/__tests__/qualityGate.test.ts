@@ -56,9 +56,12 @@ vi.mock("../permissionSettings", () => ({
 }));
 
 const spawnFreeSessionMock = vi.fn();
+const takeStructuredOutputMock = vi.fn().mockReturnValue(null);
 vi.mock("../spawn", () => ({
+  sessionLabel: (role: string, taskId: string) => `${role} · ${taskId}`,
   spawnFreeSession: (...args: unknown[]) => spawnFreeSessionMock(...args),
   denyTaskToolNames: () => ["Task"],
+  takeStructuredOutput: (sid: string) => takeStructuredOutputMock(sid),
 }));
 
 import { runAgentGate } from "../qualityGate";
@@ -227,5 +230,36 @@ describe("runAgentGate — happy path", () => {
     expect(spawnFreeSessionMock).toHaveBeenCalledTimes(1);
     const settings = spawnFreeSessionMock.mock.calls[0][2];
     expect(settings.disallowedTools).toContain("Task");
+  });
+
+  it("with a verdictSchema, runs under --json-schema and prefers the structured output over the file", async () => {
+    spawnFreeSessionMock.mockImplementation(() => ({
+      child: fakeChildExiting(0),
+      sessionId: "gate-sid",
+    }));
+    const dir = join(TMP_SESSIONS, TASK_ID);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "style-verdict.json"),
+      JSON.stringify({ verdict: "from-file" }),
+    );
+    takeStructuredOutputMock.mockReturnValueOnce({ verdict: "from-schema" });
+    const schema = { type: "object" };
+
+    const outcome = await runAgentGate({ ...baseOpts(), verdictSchema: schema });
+
+    expect(spawnFreeSessionMock.mock.calls[0][2].jsonSchema).toBe(schema);
+    expect(outcome).toMatchObject({ kind: "spawned", verdict: { verdict: "from-schema" } });
+  });
+
+  it("without a verdictSchema, spawns with no --json-schema", async () => {
+    spawnFreeSessionMock.mockImplementation(() => ({
+      child: fakeChildExiting(0),
+      sessionId: "gate-sid",
+    }));
+
+    await runAgentGate(baseOpts());
+
+    expect(spawnFreeSessionMock.mock.calls[0][2].jsonSchema).toBeUndefined();
   });
 });

@@ -95,6 +95,7 @@ export interface RunGatePanelOptions {
   role: string;
   baseBrief: string;
   verdictFilePrefix: string;
+  verdictSchema?: AgentGateOptions["verdictSchema"];
   lenses: PanelLens[];
   gateRunner?: GateRunner;
 }
@@ -116,6 +117,7 @@ export async function runGatePanel(
         runRole: `${opts.role}-${lens.key}`,
         briefBody: `${opts.baseBrief}\n\n## Lens: ${lens.key}\n${lens.nudge}`,
         verdictFileName: `${opts.verdictFilePrefix}-${lens.key}.json`,
+        ...(opts.verdictSchema ? { verdictSchema: opts.verdictSchema } : {}),
       }),
     })),
   );

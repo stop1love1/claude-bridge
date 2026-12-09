@@ -12,7 +12,7 @@ import { loadPinnedFiles } from "./pinnedFiles";
 import { ensureFreshSymbolIndex } from "./symbolStore";
 import { ensureFreshStyleFingerprint } from "./styleStore";
 import { buildChildPrompt } from "./childPrompt";
-import { denyTaskToolNames, spawnFreeSession } from "./spawn";
+import { denyTaskToolNames, sessionLabel, spawnFreeSession, takeStructuredOutput } from "./spawn";
 import {
   freeSessionSettingsPath,
   writeSessionSettings,
@@ -72,6 +72,12 @@ export interface AgentGateOptions {
   runRole?: string;
   briefBody: string;
   verdictFileName: string;
+  /**
+   * When set, the gate runs with `--json-schema` and its structured output is
+   * the verdict. The verdict file stays as the fallback, for a run that ended
+   * without one.
+   */
+  verdictSchema?: Record<string, unknown>;
   timeoutMs?: number;
 }
 
@@ -159,7 +165,13 @@ export async function runAgentGate(
     childHandle = spawnFreeSession(
       opts.appPath,
       prompt,
-      { mode: "bypassPermissions", disallowedTools: denyTaskToolNames(), model },
+      {
+        mode: "bypassPermissions",
+        disallowedTools: denyTaskToolNames(),
+        model,
+        sessionName: sessionLabel(opts.runRole ?? opts.role, opts.taskId),
+        ...(opts.verdictSchema ? { jsonSchema: opts.verdictSchema } : {}),
+      },
       settingsPath,
       sessionId,
     );
@@ -178,6 +190,8 @@ export async function runAgentGate(
     opts.timeoutMs ?? GATE_TIMEOUT_MS,
   );
   const exitOk = exitCode === 0;
+  // Taken on every exit, not just a clean one, so the entry never lingers.
+  const structured = takeStructuredOutput(sessionId);
   await updateRun(sessionsDir, sessionId, {
     status: exitOk ? "done" : "failed",
     endedAt: new Date().toISOString(),
@@ -195,7 +209,7 @@ export async function runAgentGate(
   }
 
   const verdictPath = join(sessionsDir, opts.verdictFileName);
-  const verdict = readVerdictFile(verdictPath);
+  const verdict = structured ?? readVerdictFile(verdictPath);
   if (verdict === null) {
     const reason = `${opts.role} did not write \`${opts.verdictFileName}\``;
     await notifyGateInfraSkip({ taskId: opts.taskId, gate: opts.role, detail: reason });

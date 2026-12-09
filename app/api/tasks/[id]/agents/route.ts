@@ -12,7 +12,7 @@ import { BRIDGE_ROOT, SESSIONS_DIR, readBridgeMd } from "@/libs/paths";
 import { ensureSystemPromptFile } from "@/libs/systemPrompt";
 import { resolveRepoCwd, resolveRepos } from "@/libs/repos";
 import { guestMayTargetRepo } from "@/libs/guestRepoBinding";
-import { denyTaskToolNames, resumeClaude, spawnFreeSession } from "@/libs/spawn";
+import { denyTaskToolNames, resumeClaude, sessionLabel, spawnFreeSession } from "@/libs/spawn";
 import { disallowedToolsForRole, mergeDisallowedTools } from "@/libs/roleRegistry";
 import { wireRunLifecycle, spawnCoordinatorForTask } from "@/libs/coordinator";
 import { getApp, type AppGitSettings } from "@/libs/apps";
@@ -642,6 +642,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         effort: effectiveEffort,
         model: effectiveModel,
         disallowedTools: mergeDisallowedTools(denyTaskToolNames(), disallowedToolsForRole(role)),
+        sessionName: sessionLabel(role, id),
       },
       settingsPath,
       sessionId,

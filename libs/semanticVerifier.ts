@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { appendRun, readMeta, type Run, type RunSemanticVerifier } from "./meta";
 import { wireRunLifecycle } from "./coordinator";
 import { resolveRepoCwd } from "./repos";
-import { denyTaskToolNames, spawnFreeSession } from "./spawn";
+import { denyTaskToolNames, sessionLabel, spawnFreeSession } from "./spawn";
 import { releaseRepoReservation, transferRepoReservation } from "./repoReservation";
 import {
   freeSessionSettingsPath,
@@ -73,6 +73,20 @@ export interface RunSemanticVerifierOptions {
  * usable verdict" — the panel goes inconclusive instead of failing the run.
  */
 export const INSUFFICIENT_EVIDENCE = "insufficient-evidence";
+
+/**
+ * Same shape `parseSemanticVerdict` reads, enforced by the CLI through
+ * `--json-schema` so a judge can't end on prose or a malformed file.
+ */
+export const SEMANTIC_VERDICT_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    verdict: { type: "string", enum: ["pass", "drift", "broken", INSUFFICIENT_EVIDENCE] },
+    reason: { type: "string" },
+    concerns: { type: "array", items: { type: "string" } },
+  },
+  required: ["verdict", "reason"],
+};
 
 function isInsufficientEvidence(raw: unknown): boolean {
   return (
@@ -308,6 +322,7 @@ export async function runSemanticVerifier(
       role: SEMANTIC_VERIFIER_ROLE,
       briefBody,
       verdictFileName: VERDICT_FILE,
+      verdictSchema: SEMANTIC_VERDICT_SCHEMA,
     });
     if (outcome.kind === "skipped") {
       return skipped(outcome.reason, outcome.sessionId ?? null);
@@ -345,6 +360,7 @@ export async function runSemanticVerifier(
     role: SEMANTIC_VERIFIER_ROLE,
     baseBrief: briefBody,
     verdictFilePrefix: "semantic-verdict",
+    verdictSchema: SEMANTIC_VERDICT_SCHEMA,
     lenses,
   });
 
@@ -491,7 +507,12 @@ export async function spawnSemanticVerifierRetry(args: {
     childHandle = spawnFreeSession(
       spawnCwd,
       retryPrompt,
-      { mode: "bypassPermissions", disallowedTools: denyTaskToolNames(), model },
+      {
+        mode: "bypassPermissions",
+        disallowedTools: denyTaskToolNames(),
+        model,
+        sessionName: sessionLabel(`${parsed.baseRole} semantic-retry`, taskId),
+      },
       settingsPath,
       sessionId,
     );

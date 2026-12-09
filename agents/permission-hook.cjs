@@ -159,6 +159,9 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+// "No opinion": claude falls back to its own permission check. Under `-p`
+// nobody answers that check, so a call that would need a prompt is denied —
+// in practice this fails closed, not open.
 function failOpen(reason) {
   process.stderr.write(`[permission-hook] fail-open: ${reason}\n`);
   process.exit(0);
@@ -231,7 +234,16 @@ function failOpen(reason) {
         const decision = parsed.status || parsed.decision; // tolerate either shape
         const reason = parsed.reason || "User denied via bridge UI";
         if (decision === "allow") {
-          // Empty stdout → claude proceeds with the tool call as-is.
+          // Must be an explicit "allow". Empty stdout only means "no opinion":
+          // claude then runs its own permission check, which under `-p` has
+          // nobody to ask and denies the call — so the operator's Allow was
+          // silently turned into a Deny.
+          process.stdout.write(JSON.stringify({
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "allow",
+            },
+          }));
           process.exit(0);
         }
         if (decision === "deny" || decision === "block") {
@@ -240,6 +252,7 @@ function failOpen(reason) {
           // claude treats `permissionDecision: "deny"` as a hard block on this tool call.
           process.stdout.write(JSON.stringify({
             hookSpecificOutput: {
+              hookEventName: "PreToolUse",
               permissionDecision: "deny",
             },
             systemMessage: reason,
