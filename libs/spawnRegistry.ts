@@ -23,6 +23,12 @@ export function getChild(sessionId: string): ChildProcess | undefined {
   return registry.children.get(sessionId);
 }
 
+/** True while a process the bridge spawned for this session is still running. */
+export function hasLiveChild(sessionId: string): boolean {
+  const child = registry.children.get(sessionId);
+  return !!child && child.exitCode === null && child.signalCode === null && !child.killed;
+}
+
 export function unregisterChild(sessionId: string): void {
   registry.children.delete(sessionId);
 }

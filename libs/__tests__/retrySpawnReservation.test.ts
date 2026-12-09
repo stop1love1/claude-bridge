@@ -398,3 +398,56 @@ describe("spawnRetry — the model an automatic retry runs on", () => {
     releaseRepoReservation("fake-crash-retry-app", sid);
   });
 });
+
+describe("spawnRetry — which running rows a gate retry may claim", () => {
+  afterEach(() => {
+    resumeClaudeCalls.length = 0;
+    try { rmSync(taskDir(), { recursive: true, force: true }); } catch { }
+  });
+
+  async function seedRunningRow(sid: string) {
+    const { createMeta, appendRun } = await import("../meta");
+    createMeta(taskDir(), HEADER);
+    const run = {
+      sessionId: sid,
+      role: "coder",
+      status: "running" as const,
+      repo: "fake-crash-retry-app",
+      startedAt: "2026-08-27T10:00:01Z",
+      endedAt: null,
+      parentSessionId: "parent-1",
+    };
+    await appendRun(taskDir(), run);
+    return run;
+  }
+
+  it("claims a running row whose process has exited — the post-exit flow's own run", async () => {
+    const { spawnRetry } = await import("../retrySpawn");
+    const run = await seedRunningRow("dddddddd-dddd-dddd-dddd-dddddddddddd");
+
+    const result = await spawnRetry({
+      taskId: TASK_ID, finishedRun: run, gate: "verify", ctxBlock: "ctx", logLabel: "verify-retry",
+    });
+
+    expect(result).not.toBeNull();
+    expect(resumeClaudeCalls.map((c) => c.sessionId)).toEqual([run.sessionId]);
+  });
+
+  it("refuses a running row that still has a live process (a resume got there first)", async () => {
+    const { spawnRetry } = await import("../retrySpawn");
+    const { registerChild, unregisterChild } = await import("../spawnRegistry");
+    const run = await seedRunningRow("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee");
+    const live = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null, killed: false });
+    registerChild(run.sessionId, live as unknown as ChildProcess);
+
+    try {
+      const result = await spawnRetry({
+        taskId: TASK_ID, finishedRun: run, gate: "verify", ctxBlock: "ctx", logLabel: "verify-retry",
+      });
+      expect(result).toBeNull();
+      expect(resumeClaudeCalls).toHaveLength(0);
+    } finally {
+      unregisterChild(run.sessionId);
+    }
+  });
+});

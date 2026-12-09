@@ -9,6 +9,7 @@ import {
   type Run,
 } from "./meta";
 import { isTerminal } from "./runStatus";
+import { isRunSettled, runSettledAtMs } from "./postExitTracker";
 import { isAlive } from "./sessionEvents";
 import { resumeSessionWithLifecycle } from "./resumeSession";
 import { denyTaskToolNames } from "./spawn";
@@ -46,10 +47,10 @@ export function isSummaryStale(args: {
   let latestChildEnd = 0;
   for (const r of args.runs) {
     if (r.parentSessionId !== args.parentSessionId) continue;
-    if (!isTerminal(r.status)) continue;
-    if (!r.endedAt) continue;
-    const t = Date.parse(r.endedAt);
-    if (Number.isNaN(t)) continue;
+    if (!isRunSettled(r)) continue;
+    // Settlement, not endedAt: a gate can still block or retry the child
+    // after endedAt, and a summary written before that is out of date.
+    const t = runSettledAtMs(r);
     if (t > latestChildEnd) latestChildEnd = t;
   }
   if (latestChildEnd === 0) return false;
@@ -94,7 +95,7 @@ export function shouldFinalizeDeferredCoordinator(args: {
     (r) =>
       r.sessionId === args.parentSessionId ||
       r.parentSessionId !== args.parentSessionId ||
-      isTerminal(r.status),
+      isRunSettled(r),
   );
 }
 
@@ -116,7 +117,7 @@ export function shouldMarkCoordinatorSummaryBlocked(args: {
     (r) =>
       r.sessionId === args.parentSessionId ||
       r.parentSessionId !== args.parentSessionId ||
-      isTerminal(r.status),
+      isRunSettled(r),
   );
 }
 
@@ -143,7 +144,9 @@ export function decideNudge(args: {
     (r) => r.parentSessionId === args.parentSessionId,
   );
   if (children.length === 0) return { kind: "skip", reason: "no children" };
-  if (children.some((r) => !isTerminal(r.status))) {
+  // Terminal is not enough: `done` lands with the first gate result while the
+  // other gates, the commit and the merge-back are still running.
+  if (children.some((r) => !isRunSettled(r))) {
     return { kind: "skip", reason: "child still running" };
   }
 
@@ -409,8 +412,16 @@ async function evaluateAndNudge(
 }
 
 function onMetaChange(ev: MetaChangeEvent): void {
-  if (ev.kind !== "transition" || !ev.run || !ev.sessionId) return;
-  if (!isTerminal(ev.run.status)) return;
+  if (!ev.run || !ev.sessionId) return;
+  // A child's settlement is a field write ("updated") — the moment it is
+  // really finished; its terminal transition comes earlier and only matters
+  // for rows that never settle (gate agents), which isRunSettled lets through.
+  const childSettled =
+    ev.kind === "updated" && ev.run.role !== "coordinator" && !!ev.run.postExit;
+  if (!childSettled) {
+    if (ev.kind !== "transition") return;
+    if (!isTerminal(ev.run.status)) return;
+  }
 
   let parentId: string | null = null;
   let label: string;
@@ -470,7 +481,7 @@ function runStartupSweep(): void {
         (r) => r.parentSessionId === coord.sessionId,
       );
       if (children.length === 0) continue;
-      if (children.some((r) => !isTerminal(r.status))) continue;
+      if (children.some((r) => !isRunSettled(r))) continue;
       if (isAlive(coord.sessionId)) continue;
       const summaryMissing = isSummaryMissing(taskId);
       const summaryStale = !summaryMissing

@@ -8,6 +8,7 @@ import {
   shouldMarkCoordinatorSummaryBlocked,
 } from "../coordinatorNudge";
 import type { Run } from "../meta";
+import { _resetPostExitTrackerForTest, markPostExitStarted } from "../postExitTracker";
 
 const COORD_SID = "11111111-2222-3333-4444-555555555555";
 const CHILD_A_SID = "aaaaaaaa-2222-3333-4444-555555555555";
@@ -620,3 +621,64 @@ describe("shouldMarkCoordinatorSummaryBlocked", () => {
   });
 });
 
+
+describe("a child is finished only when its post-exit flow is (bug 3)", () => {
+  afterEach(() => {
+    _resetPostExitTrackerForTest();
+  });
+
+  const SETTLED = {
+    settledAt: "2026-05-14T10:05:00Z",
+    outcome: "shipped" as const,
+    blockedBy: null,
+    retrySessionId: null,
+  };
+
+  it("does NOT nudge while a done child's gates are still running", () => {
+    markPostExitStarted(CHILD_A_SID);
+    const decision = decideNudge({
+      parentSessionId: COORD_SID,
+      runs: [coordinator(), child(CHILD_A_SID, "done")],
+      isAlive: NEVER_ALIVE,
+      lastNudgeAt: null,
+      now: 1_000_000,
+    });
+    expect(decision).toEqual({ kind: "skip", reason: "child still running" });
+  });
+
+  it("nudges once that child has settled", () => {
+    markPostExitStarted(CHILD_A_SID);
+    const decision = decideNudge({
+      parentSessionId: COORD_SID,
+      runs: [coordinator(), child(CHILD_A_SID, "done", { postExit: SETTLED })],
+      isAlive: NEVER_ALIVE,
+      lastNudgeAt: null,
+      now: 1_000_000,
+    });
+    expect(decision.kind).toBe("nudge");
+  });
+
+  it("does not finalize the coordinator while a child's gates are still running", () => {
+    markPostExitStarted(CHILD_A_SID);
+    expect(
+      shouldFinalizeDeferredCoordinator({
+        parentSessionId: COORD_SID,
+        runs: [coordinator({ status: "running" }), child(CHILD_A_SID, "done")],
+        isAlive: NEVER_ALIVE,
+        summaryMissing: false,
+        summaryStale: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("treats a terminal child with no flow in flight as finished (gate agents, pre-upgrade rows, restarts)", () => {
+    const decision = decideNudge({
+      parentSessionId: COORD_SID,
+      runs: [coordinator(), child(CHILD_A_SID, "done")],
+      isAlive: NEVER_ALIVE,
+      lastNudgeAt: null,
+      now: 1_000_000,
+    });
+    expect(decision.kind).toBe("nudge");
+  });
+});

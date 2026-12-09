@@ -10,6 +10,7 @@ import {
   type RunVerifier,
   type RunStyleCritic,
   type RunSemanticVerifier,
+  type RunPostExit,
 } from "./meta";
 import { BRIDGE_ROOT, readBridgeMd } from "./paths";
 import { resolveRepoCwd } from "./repos";
@@ -25,6 +26,8 @@ import { mergeAndRemoveWorktree } from "./worktrees";
 import { runDevopsAgent } from "./devops";
 import { escalateGateBlock, type EscalationGate } from "./gateEscalation";
 import { releaseRepoReservation } from "./repoReservation";
+import { hasLiveChild } from "./spawnRegistry";
+import { markPostExitEnded, markPostExitStarted } from "./postExitTracker";
 import { logError, logInfo, logWarn } from "./log";
 import type * as Preflight from "./preflightCheck";
 
@@ -59,7 +62,9 @@ async function attachGateResult<F extends GateField>(
   const metaNow = readMeta(dir);
   const r = metaNow?.runs.find((x) => x.sessionId === runSessionId);
   const patch: Partial<Run> = { [field]: value } as Partial<Run>;
-  if (r && r.status === "running") {
+  // A gate that just spawned a same-session retry leaves the row running for
+  // that retry; flipping it to done here would mark a live run finished.
+  if (r && r.status === "running" && !hasLiveChild(runSessionId)) {
     patch.status = "done";
     patch.endedAt = new Date().toISOString();
   }
@@ -116,6 +121,8 @@ interface PostExitContext {
   title: string;
   app: App | null;
   identityRetained: boolean;
+  /** Session of the retry a gate spawned, when one did. */
+  retrySessionId: string | null;
   observedChangedFiles: string[] | null;
 }
 
@@ -193,6 +200,7 @@ async function runVerifyChainGate(ctx: PostExitContext): Promise<GateOutcome> {
       const failedName = verifyResult.steps.find((s: RunVerifyStep) => !s.ok)?.name;
       if (scheduledRetry) {
         ctx.identityRetained = true;
+        ctx.retrySessionId = scheduledRetry.sessionId;
         emitRetried(tid, scheduledRetry.run, run.sessionId);
         logInfo("verify", `chain failed at \`${failedName}\` — spawned retry`, {
           tag: t,
@@ -290,6 +298,7 @@ async function runPreflightGate(ctx: PostExitContext): Promise<GateOutcome> {
 
   if (scheduledPreflightRetry) {
     ctx.identityRetained = true;
+    ctx.retrySessionId = scheduledPreflightRetry.sessionId;
     emitRetried(tid, scheduledPreflightRetry.run, run.sessionId);
     logInfo("preflight", `${preflightResult.reason} — spawned retry`, {
       tag: t,
@@ -379,6 +388,7 @@ async function runClaimGate(ctx: PostExitContext): Promise<GateOutcome> {
   if (needsClaimRetry && verifierResult) {
     if (scheduledClaimRetry) {
       ctx.identityRetained = true;
+      ctx.retrySessionId = scheduledClaimRetry.sessionId;
       emitRetried(tid, scheduledClaimRetry.run, run.sessionId);
       logInfo("verifier", `${verifierResult.verdict} — ${verifierResult.reason} — spawned retry`, {
         tag: t,
@@ -476,6 +486,7 @@ async function runStyleCriticGate(ctx: PostExitContext): Promise<GateOutcome> {
   if (needsStyleRetry && criticResult) {
     if (scheduledStyleRetry) {
       ctx.identityRetained = true;
+      ctx.retrySessionId = scheduledStyleRetry.sessionId;
       emitRetried(tid, scheduledStyleRetry.run, run.sessionId);
       logInfo("style-critic", `${criticResult.verdict} — ${criticResult.reason} — spawned retry`, {
         tag: t,
@@ -609,6 +620,7 @@ async function runSemanticVerifierGate(
   if (needsSemanticRetry && semanticResult) {
     if (scheduledSemanticRetry) {
       ctx.identityRetained = true;
+      ctx.retrySessionId = scheduledSemanticRetry.sessionId;
       emitRetried(tid, scheduledSemanticRetry.run, run.sessionId);
       logInfo("semantic-verifier", `${semanticResult.verdict} — ${semanticResult.reason} — spawned retry`, {
         tag: t,
@@ -631,16 +643,19 @@ async function runSemanticVerifierGate(
 
 interface PostExitFlowResult {
   releaseReservation: boolean;
+  outcome: RunPostExit["outcome"];
+  blockedBy?: string | null;
+  retrySessionId?: string | null;
 }
 
 // Run in order; the first gate that blocks stops the run short of any
 // commit / merge / integration. Adding a gate means adding it here.
-const GATE_SEQUENCE: Array<(ctx: PostExitContext) => Promise<GateOutcome>> = [
-  runVerifyChainGate,
-  runPreflightGate,
-  runClaimGate,
-  runStyleCriticGate,
-  runSemanticVerifierGate,
+const GATE_SEQUENCE: Array<[name: string, gate: (ctx: PostExitContext) => Promise<GateOutcome>]> = [
+  ["verify", runVerifyChainGate],
+  ["preflight", runPreflightGate],
+  ["claim", runClaimGate],
+  ["style", runStyleCriticGate],
+  ["semantic", runSemanticVerifierGate],
 ];
 
 async function postExitFlow(args: {
@@ -661,12 +676,19 @@ async function postExitFlow(args: {
     title,
     app,
     identityRetained: false,
+    retrySessionId: null,
     observedChangedFiles: null,
   };
 
-  for (const gate of GATE_SEQUENCE) {
+  for (const [name, gate] of GATE_SEQUENCE) {
     if ((await gate(ctx)) === "blocked") {
-      return { releaseReservation: !ctx.identityRetained };
+      return ctx.retrySessionId
+        ? {
+            releaseReservation: !ctx.identityRetained,
+            outcome: "retried",
+            retrySessionId: ctx.retrySessionId,
+          }
+        : { releaseReservation: !ctx.identityRetained, outcome: "blocked", blockedBy: name };
     }
   }
 
@@ -693,7 +715,7 @@ async function postExitFlow(args: {
         killedSiblings: claim.killed.length,
       });
       if (!claim.proceed) {
-        return { releaseReservation: true };
+        return { releaseReservation: true, outcome: "blocked", blockedBy: "speculative" };
       }
     } catch (err) {
       logError("speculative", "claim crashed", err, { tag: t });
@@ -856,7 +878,50 @@ async function postExitFlow(args: {
     }
   }
 
-  return { releaseReservation: true };
+  return { releaseReservation: true, outcome: "shipped" };
+}
+
+/**
+ * Records that the post-exit flow is done with this run (see `Run.postExit`).
+ * A same-session retry is skipped: the row is running again and its own exit
+ * settles it. Also closes out a row no gate ever moved off running.
+ */
+export async function settlePostExit(
+  dir: string,
+  sessionId: string,
+  result: Omit<PostExitFlowResult, "releaseReservation">,
+): Promise<void> {
+  if (result.outcome === "retried" && result.retrySessionId === sessionId) {
+    // The row is running again for the retry, whose own exit re-opens it.
+    markPostExitEnded(sessionId);
+    return;
+  }
+  try {
+    const nowIso = new Date().toISOString();
+    const r = readMeta(dir)?.runs.find((x) => x.sessionId === sessionId);
+    // Already settled: the crash path can reach here from both failRun and
+    // the retry scheduler when they disagree on eligibility.
+    if (!r || r.postExit || hasLiveChild(sessionId)) return;
+    await updateRun(
+      dir,
+      sessionId,
+      {
+        ...(r.status === "running" ? { status: "done" as const, endedAt: nowIso } : {}),
+        postExit: {
+          settledAt: nowIso,
+          outcome: result.outcome,
+          blockedBy: result.blockedBy ?? null,
+          retrySessionId: result.retrySessionId ?? null,
+        },
+      },
+      // A resume can claim the row between the read above and this write.
+      (live) => !live.postExit && !hasLiveChild(sessionId),
+    );
+  } catch (e) {
+    logError("post-exit", "failed to record settlement", e, { sessionId });
+  } finally {
+    markPostExitEnded(sessionId);
+  }
 }
 
 export interface WorktreeMergeBackResult {
@@ -1019,6 +1084,7 @@ export function wireRunLifecycle(
 
     if (!retryWillBeAttempted) {
       releaseRepoReservation(repo, sessionId);
+      await settlePostExit(sessionsDir, sessionId, { outcome: "blocked", blockedBy: "crash" });
     }
     logError("lifecycle", `run failed: ${reason}`, undefined, { tag });
     if (failedRun) tryAutoRetry(failedRun, exitCode);
@@ -1118,8 +1184,9 @@ export function wireRunLifecycle(
         finishedRun,
         taskTitle,
       }).then(
-        (result) => {
+        async (result) => {
           if (result.releaseReservation) releaseRepoReservation(repo, sessionId);
+          await settlePostExit(sessionsDir, sessionId, result);
         },
         async (err) => {
           logError("post-exit", "flow crashed", err, { tag });
@@ -1134,14 +1201,18 @@ export function wireRunLifecycle(
             logError("post-exit", "safety-net status:failed flip failed", e, { tag });
           }
           releaseRepoReservation(repo, sessionId);
+          await settlePostExit(sessionsDir, sessionId, { outcome: "blocked", blockedBy: "post-exit-crash" });
         },
       );
     } else {
+      // A coordinator has no post-exit flow.
+      markPostExitEnded(sessionId);
       releaseRepoReservation(repo, sessionId);
     }
   };
 
   child.once("error", (err) => {
+    markPostExitStarted(sessionId);
     void failRun(`spawn error: ${err.message}`, null);
     setImmediate(() => {
       try {
@@ -1152,6 +1223,9 @@ export function wireRunLifecycle(
     });
   });
   child.once("exit", (code, signal) => {
+    // Before any status write, so there is no moment where the row reads
+    // terminal while its flow is not yet known to be pending.
+    markPostExitStarted(sessionId);
     if (code === 0) {
       void succeedRun();
     } else if (code !== null) {

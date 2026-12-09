@@ -357,7 +357,7 @@ describe("wireRunLifecycle — state transitions", () => {
     expect(run?.endedAt).toBeTruthy();
   });
 
-  it("DEFERS the running → done flip when an app is registered and the run isn't a coordinator (succeedRun gate-defer guard)", async () => {
+  it("DEFERS the running → done flip to the end of the post-exit flow when an app is registered and the run isn't a coordinator", async () => {
     const { createMeta, appendRun, readMeta } = await import("../meta");
     const { wireRunLifecycle } = await import("../runLifecycle");
 
@@ -384,12 +384,19 @@ describe("wireRunLifecycle — state transitions", () => {
     const child = makeFakeChild();
     wireRunLifecycle(tmp, SID, child, "real-app", "tag");
     child.emit("exit", 0, null);
+    // succeedRun itself does not flip the row: the gates still have to run.
+    const atExit = readMeta(tmp)?.runs.find((r) => r.sessionId === SID);
+    expect(atExit?.status).toBe("running");
+    expect(atExit?.postExit ?? null).toBeNull();
+
     await flushAsync(8);
 
-    const meta = readMeta(tmp);
-    const run = meta?.runs.find((r) => r.sessionId === SID);
-    expect(run?.status).toBe("running");
-    expect(run?.endedAt).toBeNull();
+    // No gate recorded a result here, which used to strand the row on
+    // "running" until the stale reaper; settlement closes it out instead.
+    const run = readMeta(tmp)?.runs.find((r) => r.sessionId === SID);
+    expect(run?.status).toBe("done");
+    expect(run?.endedAt).not.toBeNull();
+    expect(run?.postExit).toMatchObject({ outcome: "shipped", blockedBy: null });
   });
 
   it("does not write to a non-existent run (lookup miss) — meta stays untouched", async () => {

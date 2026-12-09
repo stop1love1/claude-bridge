@@ -15,6 +15,7 @@ import { SESSIONS_DIR, BRIDGE_URL } from "./paths";
 import { INTERNAL_TOKEN_HEADER, loadAuthConfig } from "./auth";
 import { isLockHolder } from "./processLock";
 import { isValidTaskId } from "./tasks";
+import { isPostExitInFlight } from "./postExitTracker";
 import { logError, logInfo, logWarn } from "./log";
 
 const EVAL_DEBOUNCE_MS = 2_500;
@@ -231,24 +232,67 @@ async function advancePipeline(taskId: string): Promise<void> {
     if (!p.stageRunSessionId) return;
     const run = meta.runs.find((r) => r.sessionId === p.stageRunSessionId);
     if (!run) return;
-    if (run.status === "running" || run.status === "queued") return;
 
     const stage = p.stages[p.stageIndex];
     const stageName = stage?.name ?? `stage ${p.stageIndex + 1}`;
 
+    // Operator kill and the stale reaper end a run outright — nothing that
+    // would settle it is coming.
     if (run.status === "cancelled") {
       await blockPipeline(taskId, `stage "${stageName}" was cancelled by the operator`);
       return;
     }
-
-    if (run.status === "failed" || run.status === "stale") {
-      await blockPipeline(taskId, `stage "${stageName}" failed (retries exhausted)`);
+    if (run.status === "stale") {
+      await blockPipeline(taskId, `stage "${stageName}" went stale`);
       return;
     }
 
-    if (stage?.verify && run.verify && run.verify.passed === false) {
-      await blockPipeline(taskId, `stage "${stageName}" did not pass verify`);
+    // `done` arrives with the FIRST gate result, while later gates, the commit
+    // and the merge-back are still running (and the repo is still reserved).
+    // Only the post-exit settlement means the stage's work has landed.
+    const settled = run.postExit;
+    if (run.status === "running" || run.status === "queued") return;
+    if (!settled) {
+      // Terminal, unsettled, and no flow left to settle it: a restart cut the
+      // post-exit flow short, so whether the stage's work landed is unknown.
+      if (!isPostExitInFlight(run.sessionId)) {
+        await blockPipeline(
+          taskId,
+          `stage "${stageName}" ended without finishing its gates (bridge restarted?) — review it by hand`,
+        );
+      }
       return;
+    }
+
+    if (settled.outcome === "retried") {
+      const next = settled.retrySessionId;
+      if (!next || next === run.sessionId) return;
+      await withTaskLock(dir, () => {
+        const m = readMeta(dir);
+        if (!m?.pipeline || m.pipeline.stageRunSessionId !== run.sessionId) return;
+        m.pipeline.stageRunSessionId = next;
+        writeMeta(dir, m);
+      });
+      logInfo("pipeline", `stage "${stageName}" retried in ${next} — following it`, { taskId });
+      scheduleEval(taskId);
+      return;
+    }
+
+    if (settled.outcome === "blocked") {
+      // A stage with verify off only opted out of the verify chain stopping
+      // the pipeline; every other gate still does.
+      const verifyOptOut = settled.blockedBy === "verify" && stage?.verify === false;
+      if (!verifyOptOut) {
+        const why =
+          settled.blockedBy === "crash"
+            ? "failed (retries exhausted)"
+            : `was blocked by the ${settled.blockedBy ?? "post-exit"} gate`;
+        await blockPipeline(taskId, `stage "${stageName}" ${why}`);
+        return;
+      }
+      // The verify gate's escalation parked the card in BLOCKED; the pipeline
+      // is carrying on, so the board should say so.
+      await updateTask(taskId, { section: "DOING" }).catch(() => {});
     }
 
     const completed = [...p.completedStages, stageName];
@@ -289,9 +333,14 @@ function scheduleEval(taskId: string): void {
 }
 
 function onMetaChange(ev: MetaChangeEvent): void {
-  if (ev.kind !== "transition") return;
-  const status = ev.run?.status;
-  if (status !== "done" && status !== "failed" && status !== "cancelled" && status !== "stale") return;
+  if (ev.kind !== "transition" && ev.kind !== "updated") return;
+  const run = ev.run;
+  if (!run) return;
+  // Settlement is a plain field write ("updated"); cancel / stale are status
+  // transitions that never settle.
+  const settled = !!run.postExit;
+  const ended = ev.kind === "transition" && (run.status === "cancelled" || run.status === "stale");
+  if (!settled && !ended) return;
   if (!isLockHolder()) return;
   scheduleEval(ev.taskId);
 }
@@ -346,3 +395,5 @@ export function listPipelineRuns(): ActivePipelineRun[] {
 export function countActivePipelines(): number {
   return listPipelineRuns().filter((r) => r.status === "running").length;
 }
+
+export const _internal = { advancePipeline };

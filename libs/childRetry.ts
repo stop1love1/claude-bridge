@@ -247,12 +247,23 @@ async function spawnRetryRun(args: {
   });
 }
 
+// failRun leaves settlement to this scheduler when it expects a retry; when
+// none materialises the run is finished and must say so, or a pipeline waiting
+// on it never moves again.
+async function settleCrashWithoutRetry(taskId: string, sessionId: string): Promise<void> {
+  // Lazy: runLifecycle → childRetry is already a lazy edge the other way.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { settlePostExit } = require("./runLifecycle") as typeof import("./runLifecycle");
+  await settlePostExit(join(SESSIONS_DIR, taskId), sessionId, { outcome: "blocked", blockedBy: "crash" });
+}
+
 export function maybeScheduleRetry(args: ScheduleArgs & { exitCode: number | null }): void {
   void (async () => {
     try {
       const { taskId, failedRun, exitCode } = args;
       const elig = isEligibleForRetry(taskId, failedRun);
       if (!("nextAttempt" in elig)) {
+        await settleCrashWithoutRetry(taskId, failedRun.sessionId);
         return;
       }
       const result = await spawnRetryRun({
@@ -261,7 +272,10 @@ export function maybeScheduleRetry(args: ScheduleArgs & { exitCode: number | nul
         exitCode,
         nextAttempt: elig.nextAttempt,
       });
-      if (!result) return;
+      if (!result) {
+        await settleCrashWithoutRetry(taskId, failedRun.sessionId);
+        return;
+      }
       emitRetried(taskId, result.run, failedRun.sessionId);
       logInfo(
         "auto-retry",
@@ -269,6 +283,7 @@ export function maybeScheduleRetry(args: ScheduleArgs & { exitCode: number | nul
       );
     } catch (e) {
       logError("auto-retry", "auto-retry scheduling crashed", e);
+      await settleCrashWithoutRetry(args.taskId, args.failedRun.sessionId).catch(() => {});
     }
   })();
 }

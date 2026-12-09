@@ -6,6 +6,7 @@ import { wireRunLifecycle } from "./coordinator";
 import { resolveRepoCwd } from "./repos";
 import { denyTaskToolNames, resumeClaude } from "./spawn";
 import { acquireRepoReservation, releaseRepoReservation } from "./repoReservation";
+import { hasLiveChild } from "./spawnRegistry";
 import { freeSessionSettingsPath, writeSessionSettings } from "./permissionSettings";
 import { BRIDGE_ROOT, SESSIONS_DIR, readBridgeMd } from "./paths";
 import {
@@ -106,7 +107,16 @@ export async function spawnRetry(
         retryAttempt: nextAttempt,
       },
       (liveRun, liveMeta) => {
-        if (liveRun.status === "running") return false;
+        // A gate retry is issued from the post-exit flow, while the row still
+        // reads "running" (no gate has recorded a result yet) but its process
+        // is gone; refusing that killed every verify retry. A live process,
+        // or any crash retry, still means someone else owns the row.
+        if (
+          liveRun.status === "running" &&
+          (gate === "crash" || hasLiveChild(sessionId))
+        ) {
+          return false;
+        }
         const elig = checkEligibility({
           finishedRun: liveRun,
           meta: liveMeta,

@@ -23,6 +23,20 @@ function atomicWriteJson(filePath: string, value: unknown): void {
   writeJsonAtomic(filePath, value);
 }
 
+export interface RunPostExit {
+  settledAt: string;
+  /**
+   * shipped: every gate passed and the commit / integration step ran.
+   * blocked: a gate (or the crash path, with no retry left) stopped the run.
+   * retried: a gate spawned a retry in a NEW session (`retrySessionId`); a
+   * same-session retry never settles here, the retry's own exit does.
+   */
+  outcome: "shipped" | "blocked" | "retried";
+  /** The gate that stopped the run, when `outcome` is blocked. */
+  blockedBy?: string | null;
+  retrySessionId?: string | null;
+}
+
 export interface Run {
   sessionId: string;
   role: string;
@@ -33,6 +47,14 @@ export interface Run {
   parentSessionId?: string | null;
   retryOf?: string | null;
   retryAttempt?: number | null;
+  /**
+   * Set once the post-exit flow (gates → commit → merge/integration) has
+   * finished with this run. `status: "done"` is not that signal: the first gate
+   * to record a result flips it while later gates and the commit are still
+   * ahead. Anything that acts on "this run is finished" — the pipeline engine —
+   * waits for this instead. Cleared whenever the row goes back to running.
+   */
+  postExit?: RunPostExit | null;
   /**
    * The `--model` this run was spawned with, or null/absent when it was
    * spawned on the CLI default. Recorded so a retry or resume of the same
@@ -471,6 +493,11 @@ export async function updateRun(
     }
     const prevStatus = run.status;
     Object.assign(run, patch);
+    // A row going back to running (retry, resume) starts a new post-exit
+    // flow, so the previous one's settlement no longer describes it.
+    if (patch.status === "running" && prevStatus !== "running" && !("postExit" in patch)) {
+      run.postExit = null;
+    }
     atomicWriteJson(join(dir, FILE), meta);
     const statusChanged = patch.status !== undefined && patch.status !== prevStatus;
     emit(dir, {
