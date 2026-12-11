@@ -953,7 +953,9 @@ const THINKING_VERBS = [
 export function ActivityRow({
   activity,
 }: {
-  activity: { kind: "thinking" | "running" | "idle"; label?: string };
+  /** `startedAt` (epoch ms) counts from when the step began rather than
+   *  from when this row mounted — set for activity read off a transcript. */
+  activity: { kind: "thinking" | "running" | "idle"; label?: string; startedAt?: number };
 }) {
   const [verbIdx, setVerbIdx] = useState(0);
   const [elapsed, setElapsed] = useState(0);
@@ -973,14 +975,15 @@ export function ActivityRow({
       void Promise.resolve().then(() => setElapsed(0));
       return;
     }
-    startedAtRef.current = Date.now();
-    void Promise.resolve().then(() => setElapsed(0));
+    startedAtRef.current = activity.startedAt ?? Date.now();
+    const initial = Math.max(0, Math.floor((Date.now() - startedAtRef.current) / 1000));
+    void Promise.resolve().then(() => setElapsed(initial));
     const t = setInterval(() => {
       if (startedAtRef.current === null) return;
       setElapsed(Math.floor((Date.now() - startedAtRef.current) / 1000));
     }, 1000);
     return () => clearInterval(t);
-  }, [activity.kind, activity.label]);
+  }, [activity.kind, activity.label, activity.startedAt]);
 
   if (activity.kind === "idle") return null;
   const isThinking = activity.kind === "thinking";

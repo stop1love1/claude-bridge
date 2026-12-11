@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { existsSync, watch, type FSWatcher } from "node:fs";
+import { existsSync, statSync, watch, type FSWatcher } from "node:fs";
 import { join } from "node:path";
 import { resolveSessionFile, tailJsonl } from "@/libs/sessions";
 import { isAlive, subscribeSession, type PartialEvent, type StatusEvent } from "@/libs/sessionEvents";
@@ -26,6 +26,7 @@ interface ReplayBuffer {
 }
 const REPLAY_MAX = 500;
 const DEBOUNCE_MS = 250;
+const POLL_MS = 3000;
 const REPLAY_SESSIONS_MAX = 100;
 
 const G = globalThis as unknown as { __bridgeTailReplay?: Map<string, ReplayBuffer> };
@@ -121,13 +122,23 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       let offset = since;
       let pending: ReturnType<typeof setTimeout> | null = null;
       let inFlight = false;
+      // Set when a change arrives while a drain is reading. Without it that
+      // change was dropped, and the view stayed stale until the next write —
+      // which, while the model thinks, can be minutes away.
+      let dirty = false;
       let watcher: FSWatcher | null = null;
       let waitTimer: ReturnType<typeof setTimeout> | null = null;
+      let pollTimer: ReturnType<typeof setInterval> | null = null;
       let primed = false;
 
-      const drain = async () => {
-        if (closed || inFlight) return;
+      const drain = async (): Promise<void> => {
+        if (closed) return;
+        if (inFlight) {
+          dirty = true;
+          return;
+        }
         inFlight = true;
+        dirty = false;
         try {
           if (!existsSync(file)) return;
           const result = await tailJsonl(file, offset);
@@ -144,6 +155,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         } finally {
           inFlight = false;
         }
+        if (dirty && !closed) await drain();
       };
 
       const scheduleDrain = () => {
@@ -200,6 +212,17 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         });
       }
 
+      // Backstop for what fs.watch misses: coalesced or dropped inotify
+      // events, and a transcript replaced by a new inode (rewind), which
+      // leaves the watcher on the old file. A stat every few seconds is cheap.
+      pollTimer = setInterval(() => {
+        if (closed || inFlight) return;
+        try {
+          if (existsSync(file) && statSync(file).size > offset) void drain();
+        } catch {
+        }
+      }, POLL_MS);
+
       send("alive", { alive: isAlive(sessionId) });
       const unsub = subscribeSession(sessionId, {
         onPartial: (p: PartialEvent) => send("partial", p),
@@ -211,6 +234,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         closed = true;
         if (pending) { clearTimeout(pending); pending = null; }
         if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
         try { unsub(); } catch { }
         try { watcher?.close(); } catch { }
         try { releaseSlot(); } catch { }

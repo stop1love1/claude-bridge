@@ -22,6 +22,7 @@ import {
   formatEntryTime,
   stripSystemTags,
   type ActiveRun,
+  inferTranscriptActivity,
   type ContentBlock,
   type LogEntry,
 } from "./SessionLog/helpers";
@@ -336,6 +337,20 @@ function SessionLogInner({
     return () => clearInterval(id);
   }, [aliveSse]);
   const isResponding = aliveSse ?? (lastTs > 0 && now - lastTs < 4000);
+
+  // A session the bridge did not spawn reports no live status, so read what
+  // it is doing off the transcript instead. The slow clock only retires a
+  // turn that went silent past INFERRED_ACTIVITY_MAX_MS.
+  const [inferClock, setInferClock] = useState(() => Date.now());
+  useEffect(() => {
+    if (aliveSse === true) return;
+    const id = setInterval(() => setInferClock(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, [aliveSse]);
+  const shownActivity = useMemo(() => {
+    if (activity.kind !== "idle" || aliveSse === true) return activity;
+    return inferTranscriptActivity(entries, Math.max(inferClock, lastTs)) ?? activity;
+  }, [activity, aliveSse, entries, inferClock, lastTs]);
 
   const visibleEntries = useMemo(
     () =>
@@ -760,7 +775,7 @@ function SessionLogInner({
           )}
           {/* Last row of the transcript, not a status bar above the composer —
               it belongs to the conversation and scrolls with it. */}
-          <ActivityRow activity={activity} />
+          <ActivityRow activity={shownActivity} />
         </div>
         </div>
         </FileRefRepoProvider>

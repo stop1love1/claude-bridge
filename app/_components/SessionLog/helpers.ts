@@ -385,3 +385,65 @@ export function collapseToolOutput(text: string): CollapsedOutput {
     hiddenChars: 0,
   };
 }
+
+export interface InferredActivity {
+  kind: "thinking" | "running";
+  label?: string;
+  /** Epoch ms the current step began, so the row can count from it. */
+  startedAt: number;
+}
+
+/** A turn silent for longer than this is treated as abandoned, not working. */
+export const INFERRED_ACTIVITY_MAX_MS = 15 * 60_000;
+
+const FINAL_STOP_REASONS = new Set(["end_turn", "stop_sequence", "max_tokens", "refusal"]);
+
+/**
+ * What a session is doing, read from its transcript alone.
+ *
+ * For a session the bridge did not spawn (started from a terminal or an
+ * editor) there is no live process to ask, and Claude Code writes an assistant
+ * message only once it is complete — its thinking block included. So while
+ * the model thinks the transcript simply stops at the last tool result or
+ * prompt. That trailing entry is the signal: it means a reply is pending.
+ */
+export function inferTranscriptActivity(
+  entries: LogEntry[],
+  now: number,
+): InferredActivity | null {
+  let startedAt = 0;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    const ts = e.timestamp ? Date.parse(e.timestamp) : NaN;
+    if (e.type === "api-request") {
+      if (Number.isFinite(ts)) startedAt = Math.max(startedAt, ts);
+      continue;
+    }
+    if (e.type !== "user" && e.type !== "assistant") continue;
+    if (Number.isFinite(ts)) startedAt = Math.max(startedAt, ts);
+    if (!startedAt || now - startedAt > INFERRED_ACTIVITY_MAX_MS) return null;
+
+    if (e.type === "assistant") {
+      const stop = e.message?.stop_reason;
+      if (stop && FINAL_STOP_REASONS.has(stop)) return null;
+      if (stop === "tool_use") {
+        const blocks = asBlocks(e.message?.content);
+        const tool = [...blocks].reverse().find((b) => b.type === "tool_use");
+        return { kind: "running", label: tool?.name, startedAt };
+      }
+      return null;
+    }
+
+    const blocks = asBlocks(e.message?.content);
+    if (blocks.some((b) => b.type === "tool_result")) {
+      return { kind: "thinking", startedAt };
+    }
+    const text = blocks
+      .map((b) => (b.type === "text" && typeof b.text === "string" ? b.text : ""))
+      .join("")
+      .trim();
+    if (!text || text.startsWith("[Request interrupted")) return null;
+    return { kind: "thinking", startedAt };
+  }
+  return null;
+}
