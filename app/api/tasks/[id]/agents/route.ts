@@ -60,6 +60,7 @@ import {
   type PendingRequest,
 } from "@/libs/permissionStore";
 import { logError, logWarn } from "@/libs/log";
+import { enforceBudget, isBudgetExceeded } from "@/libs/budget";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 200;
@@ -205,6 +206,18 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   if (!meta) {
     return NextResponse.json({ error: "task not found" }, { status: 404 });
   }
+  // Before any reservation or worktree exists, so a refusal leaves nothing
+  // to clean up. 402 tells the coordinator to stop, not to retry.
+  let maxBudgetUsd: number | undefined;
+  try {
+    maxBudgetUsd = enforceBudget(id, "agent dispatch");
+  } catch (err) {
+    if (!isBudgetExceeded(err)) throw err;
+    return NextResponse.json(
+      { error: "budget exceeded", reason: err.message, scope: err.scope },
+      { status: 402 },
+    );
+  }
   const actor = verifyRequestActor(req);
   const effectiveEffort: EffortLevel | undefined =
     requestedEffort ?? meta.taskEffort ?? undefined;
@@ -325,6 +338,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       requestedModel,
       clearModel,
       taskModel: meta.taskModel ?? null,
+      maxBudgetUsd,
     });
   }
 
@@ -643,6 +657,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         model: effectiveModel,
         disallowedTools: mergeDisallowedTools(denyTaskToolNames(), disallowedToolsForRole(role)),
         sessionName: sessionLabel(role, id),
+        maxBudgetUsd,
       },
       settingsPath,
       sessionId,
@@ -954,6 +969,7 @@ async function handleResume(args: {
   requestedModel?: string;
   clearModel?: boolean;
   taskModel?: string | null;
+  maxBudgetUsd?: number;
 }): Promise<NextResponse> {
   const {
     sessionsDir,
@@ -969,6 +985,7 @@ async function handleResume(args: {
     requestedModel,
     clearModel,
     taskModel,
+    maxBudgetUsd,
   } = args;
 
   let prior: Run;
@@ -1219,6 +1236,7 @@ async function handleResume(args: {
         effort,
         model: resumeModel,
         disallowedTools: mergeDisallowedTools(denyTaskToolNames(), disallowedToolsForRole(role)),
+        maxBudgetUsd,
       },
       settingsPath,
     );

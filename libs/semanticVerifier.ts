@@ -29,6 +29,7 @@ import {
   renderStrategyPrefix,
 } from "./retryLadder";
 import { logError, logWarn } from "./log";
+import { enforceBudget, isBudgetExceeded } from "./budget";
 import { resolveModelForContinuation } from "./modelResolve";
 
 export const SEMANTIC_VERIFIER_ROLE = "semantic-verifier";
@@ -463,6 +464,13 @@ export async function spawnSemanticVerifierRetry(args: {
     retry: app?.retry,
   });
   if (!elig.eligible) return null;
+  let maxBudgetUsd: number | undefined;
+  try {
+    maxBudgetUsd = enforceBudget(taskId, "semantic retry");
+  } catch (err) {
+    if (isBudgetExceeded(err)) return null;
+    throw err;
+  }
   const parsed = parseRole(finishedRun.role);
   // Same continuation rule as the other retry ladders: re-pin the model the
   // run was spawned with unless the app/task config supplies one.
@@ -512,6 +520,7 @@ export async function spawnSemanticVerifierRetry(args: {
         disallowedTools: denyTaskToolNames(),
         model,
         sessionName: sessionLabel(`${parsed.baseRole} semantic-retry`, taskId),
+        maxBudgetUsd,
       },
       settingsPath,
       sessionId,

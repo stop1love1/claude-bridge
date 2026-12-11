@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { TaskIntake } from "@/libs/client/types";
+import type { CostEstimate } from "@/libs/costEstimate";
 import { MarkdownText } from "./SessionLog/views";
 
 /**
@@ -31,6 +32,7 @@ export function PlanReviewCard({
   onActed?: () => void;
 }) {
   const [planMd, setPlanMd] = useState<string | null>(null);
+  const [estimate, setEstimate] = useState<CostEstimate | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [actErr, setActErr] = useState<string | null>(null);
@@ -48,8 +50,11 @@ export function PlanReviewCard({
       try {
         const r = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/plan`, { signal: ac.signal });
         if (!r.ok) return;
-        const j = (await r.json()) as { planMarkdown: string | null };
-        if (!ac.signal.aborted) setPlanMd(j.planMarkdown);
+        const j = (await r.json()) as { planMarkdown: string | null; costEstimate?: CostEstimate | null };
+        if (!ac.signal.aborted) {
+          setPlanMd(j.planMarkdown);
+          setEstimate(j.costEstimate ?? null);
+        }
       } catch { }
     })();
     return () => ac.abort();
@@ -98,6 +103,8 @@ export function PlanReviewCard({
       )}
 
       {status !== "planning" && planMd && <PlanMarkdown markdown={planMd} />}
+
+      {status === "awaiting-approval" && estimate && <CostEstimateLine estimate={estimate} />}
 
       {status === "awaiting-approval" && (intake?.questions?.length ?? 0) > 0 && (
         <div className="space-y-2">
@@ -157,5 +164,36 @@ export function PlanReviewCard({
       )}
       {actErr && <p className="text-xs text-red-500">{actErr}</p>}
     </div>
+  );
+}
+
+function usd(n: number): string {
+  return n < 0.01 ? "<$0.01" : `$${n.toFixed(2)}`;
+}
+
+/** What approving is likely to spend, next to the limits it will run under. */
+function CostEstimateLine({ estimate: e }: { estimate: CostEstimate }) {
+  const limits: string[] = [];
+  if (e.taskBudgetUsd !== null) limits.push(`task limit ${usd(e.taskBudgetUsd)}`);
+  if (e.dailyRemainingUsd !== null) limits.push(`${usd(e.dailyRemainingUsd)} left today`);
+  const tight =
+    e.p90Usd !== null &&
+    ((e.taskBudgetUsd !== null && e.p90Usd > e.taskBudgetUsd) ||
+      (e.dailyRemainingUsd !== null && e.p90Usd > e.dailyRemainingUsd));
+  if (e.medianUsd === null && limits.length === 0) return null;
+  return (
+    <p className={`text-[11px] ${tight ? "text-amber-500" : "text-muted-foreground"}`}>
+      💰{" "}
+      {e.medianUsd !== null && e.p90Usd !== null ? (
+        <>
+          Likely cost ~{usd(e.medianUsd)} (90% of past tasks under {usd(e.p90Usd)}), from {e.samples}{" "}
+          shipped {e.basis === "app" ? "tasks on this app" : "tasks"}.
+        </>
+      ) : (
+        <>Not enough shipped tasks yet to estimate cost.</>
+      )}
+      {limits.length > 0 && <> Runs under: {limits.join(" · ")}.</>}
+      {tight && <> It may stop at the limit before finishing.</>}
+    </p>
   );
 }

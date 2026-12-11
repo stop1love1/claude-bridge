@@ -16,7 +16,7 @@ import {
   deleteTask,
 } from "./tasksStore";
 import { readMeta, applyManyRuns, readIntake, setIntake } from "./meta";
-import { BRIDGE_ROOT, SESSIONS_DIR, readBridgeMd } from "./paths";
+import { BRIDGE_ROOT, SESSIONS_DIR } from "./paths";
 import { spawnCoordinatorForTask } from "./coordinator";
 import { continueCoordinator } from "./planGateLifecycle";
 import { readPlanGateConfig } from "./planGateConfig";
@@ -55,9 +55,7 @@ import { detectWithLLM } from "./detect/llm";
 import { getDetectSource } from "./detect";
 import { scanAppWithClaude } from "./scanApp";
 import { updateAppDescription } from "./apps";
-import { resolveRepoCwd } from "./repos";
-import { projectDirFor } from "./sessions";
-import { addUsage, sumUsageFromJsonl, type SessionUsage } from "./sessionUsage";
+import { taskUsage } from "./taskCost";
 import { sendTelegramApiMessage } from "./telegramSendRetry";
 import { logInfo, logWarn } from "./log";
 
@@ -802,20 +800,7 @@ async function commandUsage(idArg: string | undefined): Promise<string> {
   const meta = readMeta(dir);
   if (!meta) return `Task not found: \`${idArg}\``;
 
-  const bridgeMd = readBridgeMd();
-
-  let total: SessionUsage = {
-    inputTokens: 0, outputTokens: 0,
-    cacheCreationTokens: 0, cacheReadTokens: 0,
-    turns: 0,
-  };
-  for (const r of meta.runs) {
-    const cwd = bridgeMd ? resolveRepoCwd(bridgeMd, BRIDGE_ROOT, r.repo) : null;
-    const u = cwd
-      ? sumUsageFromJsonl(join(projectDirFor(cwd), `${r.sessionId}.jsonl`))
-      : { inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0, turns: 0 };
-    total = addUsage(total, u);
-  }
+  const { total } = taskUsage(meta);
 
   const fmt = (n: number) => n.toLocaleString("en-US");
   return [
@@ -827,6 +812,7 @@ async function commandUsage(idArg: string | undefined): Promise<string> {
     `Output: ${escapeMarkdownV2(fmt(total.outputTokens))} tok`,
     `Cache create: ${escapeMarkdownV2(fmt(total.cacheCreationTokens))} tok`,
     `Cache read: ${escapeMarkdownV2(fmt(total.cacheReadTokens))} tok`,
+    `Est\\. cost: ${escapeMarkdownV2(`$${total.costUsd.toFixed(2)}`)}`,
   ].join("\n");
 }
 

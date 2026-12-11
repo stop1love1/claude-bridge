@@ -1,5 +1,6 @@
 import { existsSync, statSync, openSync, readSync, closeSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
+import { estimateCostUsd } from "./modelPricing";
 
 export interface SessionUsage {
   inputTokens: number;
@@ -7,6 +8,8 @@ export interface SessionUsage {
   cacheCreationTokens: number;
   cacheReadTokens: number;
   turns: number;
+  /** Estimated from list prices per model — see libs/modelPricing.ts. */
+  costUsd: number;
 }
 
 const ZERO: SessionUsage = {
@@ -15,11 +18,14 @@ const ZERO: SessionUsage = {
   cacheCreationTokens: 0,
   cacheReadTokens: 0,
   turns: 0,
+  costUsd: 0,
 };
 
 interface JsonlEntry {
   type?: string;
   message?: {
+    id?: string;
+    model?: string;
     usage?: {
       input_tokens?: number;
       output_tokens?: number;
@@ -62,6 +68,12 @@ function sumUsageFromFile(filePath: string): SumUsageResult {
   let leftover = "";
   let ok = true;
 
+  // Claude Code writes one line per content block of a message (thinking,
+  // text, tool_use), each repeating the whole message's usage. Count each
+  // message once — the last line wins, as it carries the final output count.
+  const byMessage = new Map<string, { usage: NonNullable<NonNullable<JsonlEntry["message"]>["usage"]>; model?: string }>();
+  let anon = 0;
+
   const consume = (line: string) => {
     if (!line) return;
     let entry: JsonlEntry;
@@ -70,11 +82,28 @@ function sumUsageFromFile(filePath: string): SumUsageResult {
     if (entry.type !== "assistant") return;
     const u = entry.message?.usage;
     if (!u) return;
-    out.inputTokens          += pickNumber(u.input_tokens);
-    out.outputTokens         += pickNumber(u.output_tokens);
-    out.cacheCreationTokens  += pickNumber(u.cache_creation_input_tokens);
-    out.cacheReadTokens      += pickNumber(u.cache_read_input_tokens);
-    out.turns                += 1;
+    const id = entry.message?.id;
+    byMessage.set(typeof id === "string" && id ? id : `__anon_${anon++}`, {
+      usage: u,
+      model: entry.message?.model,
+    });
+  };
+
+  const total = () => {
+    for (const { usage: u, model } of byMessage.values()) {
+      const t = {
+        inputTokens: pickNumber(u.input_tokens),
+        outputTokens: pickNumber(u.output_tokens),
+        cacheCreationTokens: pickNumber(u.cache_creation_input_tokens),
+        cacheReadTokens: pickNumber(u.cache_read_input_tokens),
+      };
+      out.inputTokens += t.inputTokens;
+      out.outputTokens += t.outputTokens;
+      out.cacheCreationTokens += t.cacheCreationTokens;
+      out.cacheReadTokens += t.cacheReadTokens;
+      out.costUsd += estimateCostUsd(model, t);
+      out.turns += 1;
+    }
   };
 
   try {
@@ -92,7 +121,10 @@ function sumUsageFromFile(filePath: string): SumUsageResult {
       leftover = text.slice(lastNl + 1);
       for (const line of ready.split("\n")) consume(line);
     }
-    if (ok) consume(leftover + decoder.end());
+    if (ok) {
+      consume(leftover + decoder.end());
+      total();
+    }
   } finally {
     try { closeSync(fd); } catch { }
   }
@@ -134,6 +166,10 @@ export function sumUsageFromJsonl(filePath: string): SessionUsage {
   return out;
 }
 
+export function zeroUsage(): SessionUsage {
+  return { ...ZERO };
+}
+
 export function addUsage(a: SessionUsage, b: SessionUsage): SessionUsage {
   return {
     inputTokens:         a.inputTokens         + b.inputTokens,
@@ -141,5 +177,6 @@ export function addUsage(a: SessionUsage, b: SessionUsage): SessionUsage {
     cacheCreationTokens: a.cacheCreationTokens + b.cacheCreationTokens,
     cacheReadTokens:     a.cacheReadTokens     + b.cacheReadTokens,
     turns:               a.turns               + b.turns,
+    costUsd:             a.costUsd             + b.costUsd,
   };
 }

@@ -8,6 +8,7 @@ import { denyTaskToolNames, resumeClaude } from "./spawn";
 import { acquireRepoReservation, releaseRepoReservation } from "./repoReservation";
 import { hasLiveChild } from "./spawnRegistry";
 import { freeSessionSettingsPath, writeSessionSettings } from "./permissionSettings";
+import { enforceBudget, isBudgetExceeded } from "./budget";
 import { BRIDGE_ROOT, SESSIONS_DIR, readBridgeMd } from "./paths";
 import {
   checkEligibility,
@@ -49,6 +50,17 @@ export async function spawnRetry(
     releaseRepoReservation(finishedRun.repo, finishedRun.sessionId);
     return null;
   }
+  // Over budget reads like an ineligible retry: the caller then escalates
+  // the gate block instead of spending more.
+  let maxBudgetUsd: number | undefined;
+  try {
+    maxBudgetUsd = enforceBudget(taskId, `${gate} retry`);
+  } catch (err) {
+    if (!isBudgetExceeded(err)) throw err;
+    releaseRepoReservation(finishedRun.repo, finishedRun.sessionId);
+    return null;
+  }
+
   let spawnCwd = liveRepoCwd;
   if (finishedRun.worktreePath && existsSync(finishedRun.worktreePath)) {
     spawnCwd = finishedRun.worktreePath;
@@ -160,7 +172,7 @@ export async function spawnRetry(
       spawnCwd,
       sessionId,
       retryMessage,
-      { mode: "bypassPermissions", disallowedTools: denyTaskToolNames(), model },
+      { mode: "bypassPermissions", disallowedTools: denyTaskToolNames(), model, maxBudgetUsd },
       settingsPath,
     );
   } catch (e) {

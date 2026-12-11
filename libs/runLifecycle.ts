@@ -71,6 +71,15 @@ async function attachGateResult<F extends GateField>(
   await updateRun(dir, runSessionId, patch);
 }
 
+// A gate refused for budget is not a crash, and must not read like one: the
+// verdict stays "crashed" (it still blocks the commit) but says why.
+function gateCrashReason(label: string, err: unknown): string {
+  if (err instanceof Error && err.name === "BudgetExceededError") {
+    return `${label} not run — ${err.message}`;
+  }
+  return `${label} crashed — inconclusive`;
+}
+
 async function blockOnGateCrash<F extends GateField>(
   ctx: PostExitContext,
   opts: {
@@ -422,6 +431,7 @@ async function runStyleCriticGate(ctx: PostExitContext): Promise<GateOutcome> {
   const sc = loadStyleCritic();
   let criticResult: RunStyleCritic | null = null;
   let styleCrashed = false;
+  let styleCrashedReason = "style critic crashed — inconclusive";
   try {
     criticResult = await sc.runStyleCritic({
       appPath: run.worktreePath ?? app.path,
@@ -431,6 +441,7 @@ async function runStyleCriticGate(ctx: PostExitContext): Promise<GateOutcome> {
       taskBody: readMeta(dir)?.taskBody ?? "",
     });
   } catch (err) {
+    styleCrashedReason = gateCrashReason("style critic", err);
     logError("style-critic", "crashed", err, { tag: t });
     criticResult = null;
     styleCrashed = true;
@@ -442,13 +453,13 @@ async function runStyleCriticGate(ctx: PostExitContext): Promise<GateOutcome> {
       field: "styleCritic",
       gateResult: {
         verdict: "crashed",
-        reason: "style critic crashed — inconclusive",
+        reason: styleCrashedReason,
         issues: [],
         durationMs: 0,
         retryScheduled: false,
       },
       gate: "style",
-      reason: "style critic crashed — inconclusive",
+      reason: styleCrashedReason,
     });
   }
 
@@ -556,6 +567,7 @@ async function runSemanticVerifierGate(
   const sv = loadSemanticVerifier();
   let semanticResult: RunSemanticVerifier | null = null;
   let semanticCrashed = false;
+  let semanticCrashedReason = "semantic verifier crashed — inconclusive";
   try {
     semanticResult = await sv.runSemanticVerifier({
       appPath: run.worktreePath ?? app.path,
@@ -565,6 +577,7 @@ async function runSemanticVerifierGate(
       taskBody: readMeta(dir)?.taskBody ?? "",
     });
   } catch (err) {
+    semanticCrashedReason = gateCrashReason("semantic verifier", err);
     logError("semantic-verifier", "crashed", err, { tag: t });
     semanticResult = null;
     semanticCrashed = true;
@@ -576,13 +589,13 @@ async function runSemanticVerifierGate(
       field: "semanticVerifier",
       gateResult: {
         verdict: "crashed",
-        reason: "semantic verifier crashed — inconclusive",
+        reason: semanticCrashedReason,
         concerns: [],
         durationMs: 0,
         retryScheduled: false,
       },
       gate: "semantic",
-      reason: "semantic verifier crashed — inconclusive",
+      reason: semanticCrashedReason,
     });
   }
 

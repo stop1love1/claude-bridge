@@ -20,6 +20,7 @@ import { resolveModelForRun } from "./modelResolve";
 export { wireRunLifecycle } from "./runLifecycle";
 import { wireRunLifecycle } from "./runLifecycle";
 import { logError } from "./log";
+import { enforceBudget, isBudgetExceeded } from "./budget";
 
 async function buildDetectedScopeBlock(
   sessionsDir: string,
@@ -74,6 +75,14 @@ export async function spawnCoordinatorForTask(
   if (!meta) {
     logError("coordinator", "coordinator spawn skipped: meta.json missing", undefined, { taskId: task.id });
     return null;
+  }
+
+  let maxBudgetUsd: number | undefined;
+  try {
+    maxBudgetUsd = enforceBudget(task.id, "coordinator spawn");
+  } catch (err) {
+    if (isBudgetExceeded(err)) return null;
+    throw err;
   }
 
   // The coordinator runs in the bridge repo, so its per-role pin comes from
@@ -140,6 +149,7 @@ export async function spawnCoordinatorForTask(
           disallowedTools: ["Task"],
           effort: task.effort ?? undefined,
           model,
+          maxBudgetUsd,
         },
       }));
     } catch (spawnErr) {

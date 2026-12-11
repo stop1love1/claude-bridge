@@ -30,6 +30,7 @@ import type {
   StageInput,
 } from "../workflowStore";
 import type { SchedulerStatus } from "../scheduler";
+import type { GateStatsReport } from "../gateStats";
 import type { ActivePipelineRun } from "../pipelineEngine";
 
 
@@ -39,6 +40,13 @@ export interface ConfidenceSettings {
   threshold: number;
   /** Also hold worktree-mode runs; off, they only record their score. */
   holdWorktree: boolean;
+}
+
+/** Mirrors libs/budget's BudgetConfig, plus today's estimated spend. */
+export interface BudgetSettings {
+  taskUsd: number | null;
+  dailyUsd: number | null;
+  spentTodayUsd: number;
 }
 
 export type ReqOpts = { signal?: AbortSignal };
@@ -180,6 +188,7 @@ export const api = {
     ),
   allSessions: () => req<SessionSummary[]>("/sessions/all"),
   usage: (force = false) => req<UsageSnapshot>(force ? "/usage?force=1" : "/usage"),
+  gateStats: (days = 30) => req<GateStatsReport>(`/bridge/gate-stats?days=${days}`),
   sendMessage: (
     sessionId: string,
     body: { message: string; repo: string; settings?: ChatSettings },
@@ -625,6 +634,13 @@ export const api = {
     req<ConfidenceSettings>(`/settings/confidence`, { signal: opts?.signal }),
   updateConfidenceSettings: (patch: Partial<ConfidenceSettings>) =>
     req<ConfidenceSettings>(`/settings/confidence`, {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    }),
+  budgetSettings: (opts?: ReqOpts) =>
+    req<BudgetSettings>(`/settings/budget`, { signal: opts?.signal }),
+  updateBudgetSettings: (patch: { taskUsd?: number | null; dailyUsd?: number | null }) =>
+    req<BudgetSettings>(`/settings/budget`, {
       method: "PUT",
       body: JSON.stringify(patch),
     }),

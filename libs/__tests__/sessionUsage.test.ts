@@ -70,6 +70,7 @@ describe("sumUsageFromJsonl cache", () => {
       cacheCreationTokens: 0,
       cacheReadTokens: 0,
       turns: 2,
+      costUsd: expect.any(Number),
     });
     const stBefore = statSync(file);
     const newRaw = JSON.stringify({
@@ -210,5 +211,40 @@ describe("sumUsageFromJsonl cache", () => {
     }) + "\n");
     const v0b = sumUsageFromJsonl(f0);
     expect(v0b.inputTokens).toBe(555);
+  });
+});
+
+describe("sumUsageFromJsonl per-message accounting", () => {
+  let tmpDir: string;
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), "usage-dedup-"));
+    __resetUsageCacheForTests();
+  });
+  afterEach(() => {
+    try { rmSync(tmpDir, { recursive: true, force: true }); } catch { }
+  });
+
+  it("counts a message split over several block lines once, using its last line", () => {
+    const usage = (out: number) => ({
+      input_tokens: 2, output_tokens: out,
+      cache_creation_input_tokens: 1_000, cache_read_input_tokens: 100_000,
+    });
+    const line = (id: string, out: number, model = "claude-opus-5-5") =>
+      JSON.stringify({ type: "assistant", message: { id, model, usage: usage(out) } });
+    const file = join(tmpDir, "split.jsonl");
+    writeFileSync(file, [
+      line("msg_a", 10), line("msg_a", 10), line("msg_a", 400),
+      JSON.stringify({ type: "user", message: { content: "x" } }),
+      line("msg_b", 50, "claude-sonnet-5-5"),
+    ].join("\n") + "\n");
+
+    const u = sumUsageFromJsonl(file);
+    expect(u.turns).toBe(2);
+    expect(u.inputTokens).toBe(4);
+    expect(u.outputTokens).toBe(450);
+    expect(u.cacheReadTokens).toBe(200_000);
+    // opus-5-5: 2*4 + 400*20 + 100k*0.2 + 1k*5   = 33_008 per M
+    // sonnet-5-5: 2*2 + 50*10 + 100k*0.1 + 1k*2.5 = 13_004 per M
+    expect(u.costUsd).toBeCloseTo((33_008 + 13_004) / 1_000_000, 9);
   });
 });

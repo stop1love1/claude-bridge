@@ -12,6 +12,7 @@ import { isTerminal } from "./runStatus";
 import { isRunSettled, runSettledAtMs } from "./postExitTracker";
 import { isAlive } from "./sessionEvents";
 import { resumeSessionWithLifecycle } from "./resumeSession";
+import { enforceBudget, isBudgetExceeded } from "./budget";
 import { denyTaskToolNames } from "./spawn";
 import { BRIDGE_ROOT, SESSIONS_DIR } from "./paths";
 import { updateTask } from "./tasksStore";
@@ -387,11 +388,12 @@ async function evaluateAndNudge(
   }
 
   try {
+    const maxBudgetUsd = enforceBudget(taskId, "coordinator nudge");
     resumeSessionWithLifecycle({
       cwd: BRIDGE_ROOT,
       sessionId: parentSessionId,
       message: buildNudgeMessage({ taskId, children: decision.children }),
-      settings: { mode: "bypassPermissions", disallowedTools: denyTaskToolNames() },
+      settings: { mode: "bypassPermissions", disallowedTools: denyTaskToolNames(), maxBudgetUsd },
       context: `coordinator-nudge ${taskId}`,
     });
     logInfo(
@@ -404,6 +406,7 @@ async function evaluateAndNudge(
       },
     );
   } catch (e) {
+    if (isBudgetExceeded(e)) return;
     logError("coordinator-nudge", "resume failed", e, {
       taskId,
       coordinator: parentSessionId.slice(0, 8),

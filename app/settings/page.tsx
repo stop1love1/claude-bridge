@@ -13,6 +13,7 @@ import {
   Trash2,
   User,
   Users,
+  Wallet,
 } from "lucide-react";
 import { api, type ProfileStoreView } from "@/libs/client/api";
 import { relativeTime } from "@/libs/client/time";
@@ -134,7 +135,7 @@ function SettingsPage() {
             devices, scope detection, repo-profile mode and Telegram live in{" "}
             <code className="font-mono text-foreground">~/.claude/bridge.json</code>,
             outside the project tree. The planning gate, confidence gate,
-            auto-queue, custom roles, profile cache and push subscriptions live
+            auto-queue, spend limits, custom roles, profile cache and push subscriptions live
             in <code className="font-mono text-foreground">.bridge-state/</code>{" "}
             inside the bridge folder: gitignored, so updates leave them alone,
             but a fresh clone starts without them.
@@ -152,6 +153,7 @@ function SettingsPage() {
             <RolesSettingsSection />
             <ConfidenceSettingsSection />
             <AutoQueueSettingsSection />
+            <BudgetSettingsSection />
           </SettingsGroup>
 
           <SettingsGroup title="Notifications" hint="how the bridge reaches you when it needs a human">
@@ -1141,6 +1143,143 @@ function RolesSettingsSection() {
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+    </SettingsCard>
+  );
+}
+
+/** A dollar limit saved on blur. Blank means "no limit". */
+function UsdLimitInput({
+  id,
+  value,
+  disabled,
+  onCommit,
+}: {
+  id: string;
+  value: number | null;
+  disabled?: boolean;
+  onCommit: (next: number | null) => void;
+}) {
+  const shown = value === null ? "" : String(value);
+  const [draft, setDraft] = useState(shown);
+  const [synced, setSynced] = useState(value);
+  if (synced !== value) {
+    setSynced(value);
+    setDraft(shown);
+  }
+  return (
+    <Input
+      id={id}
+      type="number"
+      inputMode="decimal"
+      min={0}
+      step="0.5"
+      placeholder="no limit"
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        const t = draft.trim();
+        if (t === "") {
+          if (value !== null) onCommit(null);
+          return;
+        }
+        const n = Number(t);
+        if (!Number.isFinite(n) || n < 0) {
+          setDraft(shown);
+          return;
+        }
+        const next = n === 0 ? null : Math.round(n * 100) / 100;
+        if (next !== value) onCommit(next);
+        else setDraft(shown);
+      }}
+      disabled={disabled}
+    />
+  );
+}
+
+function BudgetSettingsSection() {
+  const [taskUsd, setTaskUsd] = useState<number | null>(null);
+  const [dailyUsd, setDailyUsd] = useState<number | null>(null);
+  const [spentToday, setSpentToday] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const toast = useToast();
+
+  useEffect(() => {
+    const ac = new AbortController();
+    void (async () => {
+      try {
+        const s = await api.budgetSettings({ signal: ac.signal });
+        if (ac.signal.aborted) return;
+        setTaskUsd(s.taskUsd);
+        setDailyUsd(s.dailyUsd);
+        setSpentToday(s.spentTodayUsd);
+      } catch (e) {
+        if (ac.signal.aborted) return;
+        toast("error", (e as Error).message);
+      } finally {
+        if (!ac.signal.aborted) setLoading(false);
+      }
+    })();
+    return () => ac.abort();
+  }, [toast]);
+
+  const save = async (patch: { taskUsd?: number | null; dailyUsd?: number | null }) => {
+    setSaving(true);
+    try {
+      const next = await api.updateBudgetSettings(patch);
+      setTaskUsd(next.taskUsd);
+      setDailyUsd(next.dailyUsd);
+      setSpentToday(next.spentTodayUsd);
+      toast("success", "Budget saved");
+    } catch (e) {
+      toast("error", (e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const fmt = (n: number) => `$${n.toFixed(2)}`;
+  const summary =
+    taskUsd === null && dailyUsd === null
+      ? "no limit"
+      : [taskUsd !== null && `${fmt(taskUsd)}/task`, dailyUsd !== null && `${fmt(dailyUsd)}/day`]
+          .filter(Boolean)
+          .join(" · ");
+
+  return (
+    <SettingsCard
+      title="Spend limits"
+      icon={<Wallet size={14} />}
+      summary={loading ? "…" : summary}
+      changed={!loading && (taskUsd !== null || dailyUsd !== null)}
+    >
+      <p className="text-[11px] text-muted-foreground mb-4">
+        Caps on what unattended work may spend, estimated from list prices per model. Before
+        every automatic spawn (coordinator, agents, retries, gate agents, nudges) the bridge
+        checks both; when one is reached it refuses the spawn, moves the task to{" "}
+        <strong>BLOCKED</strong> and pings you once. A child that is allowed gets the remaining
+        budget as its own <code className="font-mono">--max-budget-usd</code>. What you do by hand
+        — typing in a chat, Continue — is never refused.
+      </p>
+
+      {loading ? (
+        <ListSkeleton rows={2} />
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-1.5">
+            <Label htmlFor="budget-task">Per task (USD)</Label>
+            <UsdLimitInput id="budget-task" value={taskUsd} disabled={saving} onCommit={(n) => save({ taskUsd: n })} />
+            <p className="text-[11px] text-muted-foreground">Every run of one task, retries and gates included.</p>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="budget-daily">Per day (USD)</Label>
+            <UsdLimitInput id="budget-daily" value={dailyUsd} disabled={saving} onCommit={(n) => save({ dailyUsd: n })} />
+            <p className="text-[11px] text-muted-foreground">
+              All tasks since midnight. Spent today: <span className="tabular-nums text-foreground">~{fmt(spentToday)}</span>
+            </p>
           </div>
         </div>
       )}

@@ -68,7 +68,7 @@ curl -s -X POST {{BRIDGE_URL}}/api/tasks/{{TASK_ID}}/agents \
 # → {"sessionId":"<uuid>","action":"spawned"}
 ```
 
-The `prompt` is JUST your role-specific brief — the bridge wraps it with task header, language directive, repo profile, pre-warmed context, self-register snippet, report contract. Don't duplicate any of that. Omit `repo` to auto-detect from the task body. For error codes (403/400/409/500), retry rules, and `mode:"resume"` follow-ups, see playbook §2 + §3.
+The `prompt` is JUST your role-specific brief — the bridge wraps it with task header, language directive, repo profile, pre-warmed context, self-register snippet, report contract. Don't duplicate any of that. Omit `repo` to auto-detect from the task body. For error codes (403/400/402/409/500), retry rules, and `mode:"resume"` follow-ups, see playbook §2 + §3.
 
 Then wait for your children with the long-poll endpoint — NOT a `GET /meta` + `sleep` loop. Each call blocks until a child of yours flips to `done` / `failed` / `cancelled` / `stale`, or 30s elapses (`timedOut: true`). Your Bash tool kills a single command after 120s, so ONE tool call = the bounded block below (≤ 3 × 30s). Re-run the block in a new tool call until it prints `ALL CHILDREN SETTLED`, then read the reports:
 

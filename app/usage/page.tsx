@@ -22,6 +22,7 @@ import type {
 import { HeaderShell } from "../_components/HeaderShell";
 import { useToast } from "../_components/Toasts";
 import { EmptyState } from "../_components/ui/empty-state";
+import { GateEfficacy } from "./GateEfficacy";
 
 function fmt(n: number): string {
   return n.toLocaleString();
@@ -190,6 +191,10 @@ export default function UsagePage() {
 
           {}
           {snap?.quota && <QuotaSections quota={snap.quota} onRefresh={() => void refresh(true)} />}
+
+          {/* From the bridge's own task history — shown whether or not
+              Claude Code's stats cache exists. */}
+          <GateEfficacy />
 
           {loading && !snap ? (
             <div className="space-y-2">

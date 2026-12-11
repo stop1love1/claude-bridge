@@ -1,22 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { join } from "node:path";
 import { readMeta } from "@/libs/meta";
-import { resolveRepoCwd } from "@/libs/repos";
-import { projectDirFor } from "@/libs/sessions";
-import { addUsage, sumUsageFromJsonl, type SessionUsage } from "@/libs/sessionUsage";
-import { BRIDGE_ROOT, SESSIONS_DIR, readBridgeMd } from "@/libs/paths";
+import { taskUsage } from "@/libs/taskCost";
+import { SESSIONS_DIR } from "@/libs/paths";
 import { isValidTaskId } from "@/libs/tasks";
 import { badRequest } from "@/libs/validate";
 
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ id: string }> };
-
-interface PerRunUsage extends SessionUsage {
-  sessionId: string;
-  role: string;
-  repo: string;
-}
 
 export async function GET(_req: NextRequest, ctx: Ctx) {
   const { id } = await ctx.params;
@@ -28,27 +20,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     return NextResponse.json({ error: "task not found" }, { status: 404 });
   }
 
-  const md = readBridgeMd();
-  const runs: PerRunUsage[] = [];
-  let total: SessionUsage = {
-    inputTokens: 0, outputTokens: 0,
-    cacheCreationTokens: 0, cacheReadTokens: 0,
-    turns: 0,
-  };
-
-  for (const r of meta.runs) {
-    const cwd = resolveRepoCwd(md, BRIDGE_ROOT, r.repo);
-    const usage: SessionUsage = cwd
-      ? sumUsageFromJsonl(join(projectDirFor(cwd), `${r.sessionId}.jsonl`))
-      : { inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0, turns: 0 };
-    runs.push({
-      sessionId: r.sessionId,
-      role: r.role,
-      repo: r.repo,
-      ...usage,
-    });
-    total = addUsage(total, usage);
-  }
+  const { total, runs } = taskUsage(meta);
 
   return NextResponse.json({ taskId: id, total, runs });
 }

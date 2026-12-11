@@ -149,6 +149,7 @@ For each agent:
    - **403** `user denied spawn` — surface in summary, don't blind-retry.
    - **400** `unknown repo` — doesn't match any app in `~/.claude/bridge.json`.
    - **409** `duplicate spawn` — active `(parentSessionId, role, repo)` triple exists. Read `existingSessionId`; treat that earlier run as canonical. If you genuinely need two on the same role+repo, change the role or set `allowDuplicate: true`.
+   - **402** `budget exceeded` — the task or daily spend limit is reached; the bridge has already moved the task to BLOCKED and pinged the operator. Stop dispatching: do not retry, do not try another role. Write `summary.md` with what was done and what is left, then exit.
 
 3. **Watch for completion:** long-poll `POST /api/tasks/{{TASK_ID}}/wait` instead of polling `GET /meta` in a `sleep` loop:
 

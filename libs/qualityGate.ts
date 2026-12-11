@@ -1,3 +1,4 @@
+import { enforceBudget } from "./budget";
 import { existsSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -120,6 +121,11 @@ export async function runAgentGate(
   const styleFingerprint = ensureFreshStyleFingerprint(app.name, app.path);
   const pinnedFiles = loadPinnedFiles(app.path, app.pinnedFiles);
 
+  // Throws when over budget. The lifecycle treats a gate that throws as
+  // crashed — it blocks the commit — so running out of budget can never let
+  // unverified work through the way a "skipped" verdict would.
+  const maxBudgetUsd = enforceBudget(opts.taskId, `${opts.runRole ?? opts.role} gate`);
+
   const sessionId = randomUUID();
   const model = resolveModelForRun({
     app,
@@ -170,6 +176,7 @@ export async function runAgentGate(
         disallowedTools: denyTaskToolNames(),
         model,
         sessionName: sessionLabel(opts.runRole ?? opts.role, opts.taskId),
+        maxBudgetUsd,
         ...(opts.verdictSchema ? { jsonSchema: opts.verdictSchema } : {}),
       },
       settingsPath,
