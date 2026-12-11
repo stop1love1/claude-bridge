@@ -1,5 +1,11 @@
 import { defineConfig } from "vitest/config";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+
+// Tests must never write into the operator's real `.bridge-state/`.
+// Workers inherit this from the main process; vitest.global-setup.ts
+// creates and removes the directory.
+process.env.BRIDGE_STATE_DIR ??= join(tmpdir(), `claude-bridge-test-state-${process.pid}`);
 
 export default defineConfig({
   resolve: {
@@ -26,6 +32,7 @@ export default defineConfig({
     // Isolates `globalThis.__bridge*` stores and `process.cwd()` per test
     // file — see the file for why a worker-reused process needs this.
     setupFiles: ["./vitest.setup.ts"],
+    globalSetup: ["./vitest.global-setup.ts"],
     /**
      * The console reporter plus a full JSON transcript on disk.
      *

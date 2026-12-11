@@ -19,7 +19,11 @@ export const BRIDGE_LOGIC_DIR = join(BRIDGE_ROOT, "prompts");
 
 export const HOOKS_DIR = join(BRIDGE_ROOT, "agents");
 
-export const BRIDGE_STATE_DIR = join(BRIDGE_ROOT, ".bridge-state");
+// Overridable so the test suite can keep its writes out of the operator's
+// real state dir (see vitest.config.ts).
+export const BRIDGE_STATE_DIR = process.env.BRIDGE_STATE_DIR?.trim()
+  ? resolve(process.env.BRIDGE_STATE_DIR.trim())
+  : join(BRIDGE_ROOT, ".bridge-state");
 
 export const CLAUDE_DIR = join(BRIDGE_ROOT, ".claude");
 

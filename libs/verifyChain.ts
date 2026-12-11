@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from "node:child_process";
 import { type App, type AppVerify } from "./apps";
 import { type Run, type RunVerify, type RunVerifyStep } from "./meta";
-import { treeKill } from "./processKill";
+import { markProcessGroupLeader, treeKill } from "./processKill";
 import { spawnRetry } from "./retrySpawn";
 import {
   checkEligibility,
@@ -142,11 +142,15 @@ function execStep(
       cwd,
       shell: true,
       windowsHide: true,
+      // Own process group on POSIX, so a timeout's treeKill reaches the
+      // commands the shell started, not only the shell.
+      detached: process.platform !== "win32",
     };
 
     let child: ChildProcessWithoutNullStreams;
     try {
       child = spawn(cmd, [], spawnOpts);
+      if (spawnOpts.detached) markProcessGroupLeader(child);
     } catch (err) {
       resolve({
         exitCode: null,

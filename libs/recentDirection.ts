@@ -25,7 +25,8 @@ export function pickTouchedDir(
   const candidates = pickCandidateFiles(symbolIndex.symbols, tokens);
   if (candidates.length === 0) return null;
   const top = candidates[0];
-  const dir = dirname(top.file).replace(/\\/g, "/");
+  // Normalise first: POSIX `dirname` does not split on `\`.
+  const dir = dirname(top.file.replace(/\\/g, "/"));
   if (!dir || dir === ".") return null;
   return dir;
 }

@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { useCwdDerivedStateDir } from "./helpers/stateDir";
 
 let tempCwd: string;
+useCwdDerivedStateDir();
 
 beforeEach(() => {
   tempCwd = mkdtempSync(join(tmpdir(), "bridge-setup-test-"));

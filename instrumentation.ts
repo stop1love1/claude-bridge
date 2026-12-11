@@ -20,6 +20,9 @@ export async function register(): Promise<void> {
   const { ensureScheduler } = await import("./libs/scheduler");
   ensureScheduler();
 
+  const { ensureStateDirSweep } = await import("./libs/stateDirSweep");
+  ensureStateDirSweep();
+
   const { installShutdownHandlers } = await import("./libs/shutdownHandler");
   installShutdownHandlers();
 

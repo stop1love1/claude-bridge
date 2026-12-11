@@ -40,14 +40,16 @@ export function loadPinnedFiles(
   for (const raw of pinnedFiles) {
     if (out.length >= MAX_FILES) break;
     if (typeof raw !== "string") continue;
-    const rel = raw.trim();
+    // Normalise before resolving: on POSIX `path.resolve` treats `\` as part
+    // of a file name, so a pin written on Windows would never be found.
+    const rel = raw.trim().replace(/\\/g, "/");
     if (!rel) continue;
     const abs = resolveSafely(appPath, rel);
     if (!abs || !existsSync(abs)) continue;
     const read = readCapped(abs);
     if (!read) continue;
     out.push({
-      rel: rel.replace(/\\/g, "/"),
+      rel,
       content: read.content,
       truncated: read.truncated,
     });
