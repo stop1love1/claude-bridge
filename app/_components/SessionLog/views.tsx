@@ -945,11 +945,6 @@ export function ToolResultView({ block, suppress, repo }: { block: ContentBlock;
   );
 }
 
-const THINKING_VERBS = [
-  "Thinking", "Wrangling", "Pondering", "Brewing", "Cooking",
-  "Crunching", "Plotting", "Spinning", "Untangling", "Mulling",
-];
-
 export function ActivityRow({
   activity,
 }: {
@@ -957,17 +952,8 @@ export function ActivityRow({
    *  from when this row mounted — set for activity read off a transcript. */
   activity: { kind: "thinking" | "running" | "idle"; label?: string; startedAt?: number };
 }) {
-  const [verbIdx, setVerbIdx] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const startedAtRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (activity.kind !== "thinking") return;
-    const t = setInterval(() => {
-      setVerbIdx((i) => (i + 1) % THINKING_VERBS.length);
-    }, 2400);
-    return () => clearInterval(t);
-  }, [activity.kind]);
 
   useEffect(() => {
     if (activity.kind === "idle") {
@@ -987,7 +973,9 @@ export function ActivityRow({
 
   if (activity.kind === "idle") return null;
   const isThinking = activity.kind === "thinking";
-  const verb = isThinking ? THINKING_VERBS[verbIdx] : (activity.label || "task");
+  // A fixed label, as Claude Code shows it: a rotating verb reads as noise
+  // that has nothing to do with what the model is actually doing.
+  const verb = isThinking ? "Thinking" : (activity.label ? prettyToolName(activity.label) : "Running tool");
   const icon = isThinking ? (
     <span
       className="inline-block h-1.5 w-1.5 rounded-full bg-muted-foreground/70 animate-pulse"

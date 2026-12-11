@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { useCwdDerivedStateDir } from "./helpers/stateDir";
+import { optOutOfStateDirOverride } from "./helpers/stateDir";
 
 const generateVAPIDKeys = vi.fn();
 const setVapidDetails = vi.fn();
@@ -15,7 +15,7 @@ vi.mock("web-push", () => ({
 }));
 
 let tempCwd: string;
-useCwdDerivedStateDir();
+optOutOfStateDirOverride();
 
 beforeEach(() => {
   tempCwd = mkdtempSync(join(tmpdir(), "bridge-webpush-test-"));

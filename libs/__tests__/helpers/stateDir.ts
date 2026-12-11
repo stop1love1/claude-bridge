@@ -6,7 +6,7 @@ import { afterEach, beforeEach } from "vitest";
  * vitest.config.ts, so `libs/paths.ts` falls back to `<cwd>/.bridge-state`.
  * Call at the top level of the file.
  */
-export function useCwdDerivedStateDir(): void {
+export function optOutOfStateDirOverride(): void {
   const saved = process.env.BRIDGE_STATE_DIR;
   beforeEach(() => {
     delete process.env.BRIDGE_STATE_DIR;
