@@ -11,6 +11,7 @@ const GATE_LABEL: Record<GateStat["gate"], string> = {
   verify: "Verify (test/lint/build)",
   preflight: "Preflight",
   claim: "Claim vs diff",
+  contract: "API contract (cross-repo)",
   style: "Style critic",
   semantic: "Semantic",
 };

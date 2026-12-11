@@ -161,6 +161,37 @@ vi.mock("../devops", () => ({
   runDevopsAgent: vi.fn(),
 }));
 
+// The contract gate shells out to git; its own tests cover it
+// (contractGate.test.ts). Here it must answer instantly so the flush-count
+// based waits below keep lining up.
+const contractMocks = vi.hoisted(() => ({
+  runContractCheck: vi.fn(),
+  createTask: vi.fn(),
+  loadAllMetas: vi.fn(() => [] as Array<{ taskId: string; taskBody: string }>),
+  sendTelegramRaw: vi.fn(async () => {}),
+}));
+const SKIPPED_CONTRACT = {
+  verdict: "skipped", reason: "mocked", removed: [], added: [], impacts: [], durationMs: 0,
+};
+vi.mock("../contractGate", () => ({
+  runContractCheck: contractMocks.runContractCheck,
+  followUpMarker: (tid: string, repo: string) => `<!-- contract-followup:${tid}:${repo} -->`,
+  followUpTaskBody: (o: { sourceTaskId: string; consumer: string }) =>
+    `body <!-- contract-followup:${o.sourceTaskId}:${o.consumer} -->`,
+}));
+vi.mock("../tasksStore", () => ({ createTask: contractMocks.createTask }));
+vi.mock("../taskCost", () => ({ loadAllMetas: contractMocks.loadAllMetas }));
+vi.mock("../telegramNotifier", () => ({
+  sendTelegramRaw: contractMocks.sendTelegramRaw,
+  escapeMarkdownV2: (s: string) => s,
+}));
+beforeEach(() => {
+  contractMocks.runContractCheck.mockReset().mockResolvedValue(SKIPPED_CONTRACT);
+  contractMocks.createTask.mockReset().mockImplementation(() => ({ id: "t_20261211_900" }));
+  contractMocks.loadAllMetas.mockReset().mockReturnValue([]);
+  contractMocks.sendTelegramRaw.mockClear();
+});
+
 vi.mock("../gateEscalation", () => ({
   escalateGateBlock: vi.fn(),
   notifyGateInfraSkip: vi.fn(),
@@ -461,6 +492,56 @@ describe("postExitFlow — escalateGateBlock call-site wiring", () => {
 
     return vi.mocked(ge.escalateGateBlock).mock.calls;
   }
+
+  describe("contract gate", () => {
+    const DRIFT = {
+      verdict: "drift",
+      reason: "GET /api/x removed but still called by web",
+      removed: [{ method: "GET", path: "/api/x" }],
+      added: [],
+      impacts: [{
+        repo: "web",
+        endpoint: { method: "GET", path: "/api/x" },
+        hits: [{ file: "a.ts", line: 1, text: "fetch('/api/x')" }],
+        coveredInTask: false,
+      }],
+      durationMs: 1,
+    };
+
+    it("warn (default) opens one manual follow-up in the consumer repo and does not block", async () => {
+      contractMocks.runContractCheck.mockResolvedValue({ ...DRIFT });
+      const calls = await driveExit();
+      expect(calls.filter((c) => (c[0] as { gate: string }).gate === "contract")).toHaveLength(0);
+      expect(contractMocks.createTask).toHaveBeenCalledTimes(1);
+      expect(contractMocks.createTask.mock.calls[0][0]).toMatchObject({ app: "web", dispatch: "manual" });
+      expect(contractMocks.sendTelegramRaw).toHaveBeenCalledTimes(1);
+      const { readMeta } = await import("../meta");
+      const run = readMeta(tmp)?.runs.find((r) => r.sessionId === SID);
+      expect(run?.contract).toMatchObject({ verdict: "drift", followUpTaskIds: ["t_20261211_900"] });
+    });
+
+    it("block escalates with gate:'contract'", async () => {
+      contractMocks.runContractCheck.mockResolvedValue({ ...DRIFT });
+      const calls = await driveExit({ quality: { contract: "block" } });
+      expect(calls).toHaveLength(1);
+      expect(calls[0][0]).toMatchObject({ gate: "contract", retryScheduled: false });
+    });
+
+    it("reuses an existing follow-up instead of opening a second one", async () => {
+      contractMocks.runContractCheck.mockResolvedValue({ ...DRIFT });
+      contractMocks.loadAllMetas.mockReturnValue([
+        { taskId: "t_20261211_777", taskBody: `x <!-- contract-followup:${basename(tmp)}:web -->` },
+      ]);
+      await driveExit();
+      expect(contractMocks.createTask).not.toHaveBeenCalled();
+      expect(contractMocks.sendTelegramRaw).not.toHaveBeenCalled();
+    });
+
+    it("off never runs the check", async () => {
+      await driveExit({ quality: { contract: "off" } });
+      expect(contractMocks.runContractCheck).not.toHaveBeenCalled();
+    });
+  });
 
   it("verify-crash branch escalates with gate:'verify' and the inconclusive reason", async () => {
     seedRequireCache({

@@ -302,6 +302,7 @@ export const api = {
       description?: string;
       git?: Partial<AppGitSettings>;
       retry?: Partial<Record<keyof AppRetry, number | null>>;
+      quality?: { contract?: "off" | "warn" | "block" };
       /** Key: base role name or "*". Value: a model, or null to clear the pin. */
       roleModels?: Record<string, string | null>;
     },

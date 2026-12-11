@@ -134,6 +134,9 @@ export function AppSettingsDialog({ app, onClose, onSaved }: AppSettingsDialogPr
   const [description, setDescription] = useState<string>(app?.description ?? "");
   const [git, setGit] = useState<AppGitSettings | null>(app?.git ? { ...app.git } : null);
   const [retry, setRetry] = useState<AppRetry>(app?.retry ?? {});
+  const [contractMode, setContractMode] = useState<"off" | "warn" | "block">(
+    app?.quality?.contract ?? "warn",
+  );
   const [roleModels, setRoleModels] = useState<Record<string, string>>(
     () => ({ ...(app?.roleModels ?? {}) }),
   );
@@ -208,7 +211,9 @@ export function AppSettingsDialog({ app, onClose, onSaved }: AppSettingsDialogPr
   const roleModelsDirty = roleModelKeys.some(
     (k) => (originalRoleModels[k] ?? null) !== (roleModels[k] ?? null),
   );
-  const dirty = nameDirty || descriptionDirty || gitDirty || retryDirty || roleModelsDirty;
+  const contractDirty = contractMode !== (app.quality?.contract ?? "warn");
+  const dirty =
+    nameDirty || descriptionDirty || gitDirty || retryDirty || roleModelsDirty || contractDirty;
 
   const submit = async () => {
     if (!APP_NAME_RE.test(trimmedName)) {
@@ -253,6 +258,7 @@ export function AppSettingsDialog({ app, onClose, onSaved }: AppSettingsDialogPr
         }
         patch.retry = next;
       }
+      if (contractDirty) patch.quality = { contract: contractMode };
       if (roleModelsDirty) {
         // Only the keys that actually changed travel; a key whose pin was
         // cleared is sent as null so the server deletes it.
@@ -460,6 +466,30 @@ export function AppSettingsDialog({ app, onClose, onSaved }: AppSettingsDialogPr
                 )}
               </div>
             )}
+          </fieldset>
+
+          <fieldset className="grid gap-2 border-t border-border pt-3">
+            <legend className="text-xs font-medium text-foreground mb-1">
+              API contract check
+            </legend>
+            <div className="grid gap-1 rounded-md border border-border p-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium">When a run removes an endpoint another app calls</span>
+                <select
+                  value={contractMode}
+                  onChange={(e) => setContractMode(e.target.value as "off" | "warn" | "block")}
+                  className="h-7 rounded border border-input bg-background px-2 text-xs"
+                >
+                  <option value="warn">Warn + open follow-up task</option>
+                  <option value="block">Block the commit</option>
+                  <option value="off">Off</option>
+                </select>
+              </div>
+              <span className="text-[11px] text-muted-foreground">
+                After each run, the bridge compares the HTTP routes this app declares with
+                the other registered apps&apos; code. Follow-up tasks wait for you to start them.
+              </span>
+            </div>
           </fieldset>
 
           <fieldset className="grid gap-2 border-t border-border pt-3">

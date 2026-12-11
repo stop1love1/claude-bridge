@@ -37,6 +37,11 @@ export interface Run {
     panelSize?: number;
     votes?: Array<{ lens: string; verdict: "pass" | "drift" | "broken"; reason: string }>;
   } | null;
+  contract?: {
+    verdict: "pass" | "drift" | "skipped";
+    reason: string;
+    followUpTaskIds?: string[];
+  } | null;
   confidence?: {
     score: number;
     band: "high" | "medium" | "low";
@@ -107,6 +112,8 @@ export interface AppVerify {
 export interface AppQuality {
   critic?: boolean;
   verifier?: boolean;
+  /** Cross-repo API contract gate; absent means "warn". */
+  contract?: "off" | "warn" | "block";
 }
 
 export interface AppRetry {

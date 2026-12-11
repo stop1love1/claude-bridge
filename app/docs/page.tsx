@@ -231,7 +231,8 @@ function Architecture() {
         ┌─────────────────────────────────────────┐
         │  Verify-then-ship chain                 │
         │  test/lint/build → preflight →          │
-        │  claim-vs-diff → style critic →         │
+        │  claim-vs-diff → API contract →         │
+        │  style critic →                         │
         │  semantic — first block stops the run   │
         │  fail → retry ladder w/ failure context │
         └────────────────────┬────────────────────┘

@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { logError, logWarn } from "./log";
 
-export type EscalationGate = "verify" | "preflight" | "claim" | "style" | "semantic" | "merge";
+export type EscalationGate = "verify" | "preflight" | "claim" | "style" | "semantic" | "contract" | "merge";
 
 export interface EscalateGateBlockOptions {
   taskId: string;

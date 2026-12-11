@@ -9,6 +9,7 @@ import type {
   AppRoleModels,
   AppVerify,
   BridgeManifest,
+  ContractMode,
   GitBranchMode,
   GitIntegrationMode,
   GitWorktreeMode,
@@ -25,6 +26,8 @@ import {
   resolveCriticPanelSize,
   resolvePanelSize,
   semanticVerifierEnabled,
+  contractModeOf,
+  CONTRACT_MODES,
 } from "./apps/types";
 
 export type {
@@ -37,6 +40,7 @@ export type {
   AppRoleModels,
   AppVerify,
   BridgeManifest,
+  ContractMode,
   GitBranchMode,
   GitIntegrationMode,
   GitWorktreeMode,
@@ -53,6 +57,8 @@ export {
   resolveCriticPanelSize,
   resolvePanelSize,
   semanticVerifierEnabled,
+  contractModeOf,
+  CONTRACT_MODES,
 };
 
 import {

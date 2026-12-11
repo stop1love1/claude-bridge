@@ -51,6 +51,20 @@ export interface AppQuality {
   verifier?: boolean;
   verifierPanel?: number;
   criticPanel?: number;
+  /**
+   * Cross-repo API contract gate. "warn" (default) records the result and
+   * opens a manual follow-up task per consumer repo; "block" also holds the
+   * commit; "off" skips the check.
+   */
+  contract?: ContractMode;
+}
+
+export type ContractMode = "off" | "warn" | "block";
+export const CONTRACT_MODES: readonly ContractMode[] = ["off", "warn", "block"];
+
+export function contractModeOf(app: Pick<App, "quality">): ContractMode {
+  const m = app.quality?.contract;
+  return m === "off" || m === "block" ? m : "warn";
 }
 
 export const DEFAULT_QUALITY: AppQuality = {};

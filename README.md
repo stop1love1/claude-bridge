@@ -49,7 +49,7 @@ context between sessions, and *babysitting* AI work that was supposed to save yo
 - 📺 **Streams every agent live** to one dashboard you don't have to stare at.
 - 🛡️ **Gates risky tools** behind an Allow / Deny popup in any session you drive yourself.
   Dispatched children run headless, held at the ship gate by the verify chain below.
-- ✅ **Runs the verify chain** (your `test` / `lint` / `build` → preflight → claim-vs-diff → style critic → semantic)
+- ✅ **Runs the verify chain** (your `test` / `lint` / `build` → preflight → claim-vs-diff → cross-repo API contract → style critic → semantic)
   before declaring anything *done*, with a configurable 6-gate retry ladder feeding the failure transcript
   back to a fix agent.
 - 📨 **Pings your phone** over Telegram when it ships — or when it needs a human call.
@@ -79,7 +79,7 @@ These are the load-bearing pieces — everything else exists to make them work b
 | 🧭 **Multi-repo coordinator** | One agent reads the task, picks which sibling repos it touches, and spawns coder / reviewer / fixer children in the right working directory. No naming convention, no hardcoded paths. |
 | 📺 **Live dashboard** | Token-level streaming of every agent's output, SSE status updates, and a per-task tree of parent / child runs — so when you *do* peek, you see everything at once. |
 | 🛡️ **Per-tool permission gates** | In a session you drive from the chat UI, risky calls (`Bash`, `Edit`, `Write`, `Delete`, …) pause behind an Allow / Deny popup, and your answers build a reusable per-session allowlist. Agents the coordinator dispatches run in bypass mode — they have no TTY to prompt against and would hang on their first tool call — so they're held at the ship gate instead: nothing is committed, merged, or pushed until the verify chain passes. Fence them off from your working tree too by setting that app's branch policy to a per-task branch or a fresh worktree. |
-| ✅ **Verify-then-ship chain** | Every successful child run is gated by five checks, in this order: your app's `test` / `lint` / `build` → **preflight** (did the agent read enough before it started editing?) → **claim-vs-diff** (does what it says it changed match what git says?) → **style critic** (does the diff look like this codebase?) → **semantic** (does the diff actually do what the task asked?). The first one to block stops the run short of any commit, merge, or push. Failures fan out into a 6-gate retry ladder (crash / verify / claim / preflight / style / semantic), each with its own configurable budget — the failure transcript is fed back to a fix agent on every retry. |
+| ✅ **Verify-then-ship chain** | Every successful child run is gated by six checks, in this order: your app's `test` / `lint` / `build` → **preflight** (did the agent read enough before it started editing?) → **claim-vs-diff** (does what it says it changed match what git says?) → **API contract** (did it remove an HTTP route another registered app still calls? Default `warn` opens a manual follow-up task in that app; `block` holds the commit; set per app in App settings) → **style critic** (does the diff look like this codebase?) → **semantic** (does the diff actually do what the task asked?). The first one to block stops the run short of any commit, merge, or push. Failures fan out into a 6-gate retry ladder (crash / verify / claim / preflight / style / semantic), each with its own configurable budget — the failure transcript is fed back to a fix agent on every retry. |
 | 📨 **Telegram bridge** | Spawn tasks, watch transitions, kill runs, or read a report from your phone. Bot + user-client channels with chat-id allowlist and natural-language command routing — the reason you can actually leave the desk. |
 
 ### 🎁 What else is in the box
@@ -138,7 +138,8 @@ The smaller stuff that makes the five pillars pleasant to live with:
                 ┌─────────────────────────────────────────┐
                 │  Verify-then-ship chain                 │
                 │  test/lint/build → preflight →          │
-                │  claim-vs-diff → style critic →         │
+                │  claim-vs-diff → API contract →         │
+                │  style critic →                         │
                 │  semantic — first block stops the run   │
                 │  fail → retry ladder w/ failure context │
                 └────────────────────┬────────────────────┘

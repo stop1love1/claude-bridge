@@ -143,6 +143,7 @@ function normalizeQuality(raw: unknown): AppQuality {
   if (typeof r.criticPanel === "number" && Number.isFinite(r.criticPanel)) {
     out.criticPanel = Math.floor(r.criticPanel);
   }
+  if (r.contract === "off" || r.contract === "block") out.contract = r.contract;
   return out;
 }
 
@@ -186,6 +187,7 @@ function serializeQuality(q: AppQuality | undefined): AppQuality | undefined {
   if (typeof q.criticPanel === "number" && Number.isFinite(q.criticPanel)) {
     out.criticPanel = Math.floor(q.criticPanel);
   }
+  if (q.contract === "off" || q.contract === "block") out.contract = q.contract;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 

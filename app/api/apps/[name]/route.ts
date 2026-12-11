@@ -245,6 +245,16 @@ export async function PATCH(
       }
       sanitized[key] = v;
     }
+    if (Object.prototype.hasOwnProperty.call(qp, "contract")) {
+      const c = qp.contract;
+      if (c !== "off" && c !== "warn" && c !== "block") {
+        return NextResponse.json(
+          { error: `quality.contract must be "off", "warn" or "block"` },
+          { status: 400 },
+        );
+      }
+      sanitized.contract = c;
+    }
     const updated = updateAppQuality(currentName, sanitized);
     if (!updated) return NextResponse.json({ error: "not found" }, { status: 404 });
   }

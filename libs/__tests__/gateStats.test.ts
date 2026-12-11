@@ -109,6 +109,6 @@ describe("computeGateStats", () => {
     const r = computeGateStats([], () => [], { days: 7, now: NOW });
     expect(r.tasks.total).toBe(0);
     expect(r.cost.perShippedTaskUsd).toBeNull();
-    expect(r.gates).toHaveLength(5);
+    expect(r.gates).toHaveLength(6);
   });
 });

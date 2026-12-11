@@ -415,6 +415,17 @@ vi.mock("../apps", () => ({
   resolvePanelSize: () => 3,
 }));
 
+// The contract gate shells out to git; its own tests cover it
+// (contractGate.test.ts). Here it must answer instantly so the flush-count
+// based waits below keep lining up.
+vi.mock("../contractGate", () => ({
+  runContractCheck: async () => ({
+    verdict: "skipped", reason: "mocked", removed: [], added: [], impacts: [], durationMs: 0,
+  }),
+  followUpMarker: () => "",
+  followUpTaskBody: () => "",
+}));
+
 vi.mock("../gateEscalation", () => ({
   escalateGateBlock: vi.fn(),
   notifyGateInfraSkip: vi.fn(),

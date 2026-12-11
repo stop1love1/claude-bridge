@@ -307,6 +307,11 @@ export function updateAppQuality(
       delete next.criticPanel;
     }
   }
+  if (Object.prototype.hasOwnProperty.call(patch, "contract")) {
+    // "warn" is the default, so it is stored as absence.
+    if (patch.contract === "off" || patch.contract === "block") next.contract = patch.contract;
+    else delete next.contract;
+  }
   target.quality = next;
   saveApps(apps);
   return target;

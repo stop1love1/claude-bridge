@@ -78,6 +78,8 @@ export interface Run {
   verifier?: RunVerifier | null;
   styleCritic?: RunStyleCritic | null;
   semanticVerifier?: RunSemanticVerifier | null;
+  /** Cross-repo API contract check (libs/contractGate.ts). */
+  contract?: import("./contractGate").RunContractCheck | null;
   worktreePath?: string | null;
   worktreeBranch?: string | null;
   worktreeBaseBranch?: string | null;

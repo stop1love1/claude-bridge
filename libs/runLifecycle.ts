@@ -14,7 +14,7 @@ import {
 } from "./meta";
 import { BRIDGE_ROOT, readBridgeMd } from "./paths";
 import { resolveRepoCwd } from "./repos";
-import { getApp, semanticVerifierEnabled, type App } from "./apps";
+import { getApp, loadApps, semanticVerifierEnabled, type App } from "./apps";
 import { computeConfidence, shouldHoldOutward } from "./confidenceScore";
 import { readConfidenceConfig } from "./confidenceConfig";
 import {
@@ -31,7 +31,7 @@ import { markPostExitEnded, markPostExitStarted } from "./postExitTracker";
 import { logError, logInfo, logWarn } from "./log";
 import type * as Preflight from "./preflightCheck";
 
-type GateField = "verify" | "verifier" | "styleCritic" | "semanticVerifier";
+type GateField = "verify" | "verifier" | "styleCritic" | "semanticVerifier" | "contract";
 function loadVerifyChain(): typeof import("./verifyChain") {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   return require("./verifyChain");
@@ -518,6 +518,133 @@ async function runStyleCriticGate(ctx: PostExitContext): Promise<GateOutcome> {
   return "proceed";
 }
 
+/**
+ * Cross-repo API contract gate (libs/contractGate.ts). Local and free: no
+ * model call. "warn" records the result and opens one manual follow-up task
+ * per consumer repo that still calls a removed endpoint; "block" also holds
+ * the commit. No retry ladder — the fix usually belongs in the *other* repo.
+ */
+async function runContractGate(ctx: PostExitContext): Promise<GateOutcome> {
+  const { dir, tid, t, run, title, app } = ctx;
+  if (!app || run.role === "coordinator") return "proceed";
+  // Same rule as contractModeOf in libs/apps/types.ts: absent means "warn".
+  const mode = app.quality?.contract ?? "warn";
+  if (mode === "off" || observedNoChanges(ctx)) return "proceed";
+
+  const cg = await import("./contractGate");
+  const meta = readMeta(dir);
+  let result: import("./contractGate").RunContractCheck;
+  try {
+    result = await cg.runContractCheck({
+      cwd: run.worktreePath ?? app.path,
+      changedFiles: ctx.observedChangedFiles,
+      consumers: loadApps()
+        .filter((a) => a.name !== app.name)
+        .map((a) => ({ name: a.name, path: a.path })),
+      reposInTask: new Set((meta?.runs ?? []).map((r) => r.repo).filter((r) => r !== app.name)),
+    });
+  } catch (err) {
+    logError("contract", "crashed", err, { tag: t });
+    if (mode !== "block") return "proceed";
+    return await blockOnGateCrash(ctx, {
+      logScope: "contract",
+      field: "contract",
+      gateResult: {
+        verdict: "skipped",
+        reason: "contract check crashed — inconclusive",
+        removed: [],
+        added: [],
+        impacts: [],
+        durationMs: 0,
+      },
+      gate: "contract",
+      reason: "contract check crashed — inconclusive",
+    });
+  }
+
+  if (result.verdict === "drift") {
+    result.followUpTaskIds = await openContractFollowUps({
+      taskId: tid,
+      taskTitle: title,
+      producer: app.name,
+      result,
+    });
+  }
+  await updateRun(dir, run.sessionId, { contract: result });
+  logInfo("contract", `${result.verdict} — ${result.reason}`, { tag: t });
+
+  if (result.verdict !== "drift" || mode !== "block") return "proceed";
+  await escalateGateBlock({
+    taskId: tid,
+    sessionsDir: dir,
+    gate: "contract",
+    reason: result.reason,
+    retryScheduled: false,
+  });
+  return "blocked";
+}
+
+async function openContractFollowUps(opts: {
+  taskId: string;
+  taskTitle: string;
+  producer: string;
+  result: import("./contractGate").RunContractCheck;
+}): Promise<string[]> {
+  const cg = await import("./contractGate");
+  const byRepo = new Map<string, import("./contractGate").ContractImpact[]>();
+  for (const i of opts.result.impacts) {
+    if (i.coveredInTask) continue;
+    byRepo.set(i.repo, [...(byRepo.get(i.repo) ?? []), i]);
+  }
+  if (byRepo.size === 0) return [];
+  const { createTask } = await import("./tasksStore");
+  const { loadAllMetas } = await import("./taskCost");
+  const existing = loadAllMetas();
+  const ids: string[] = [];
+  const created: string[] = [];
+  for (const [repo, impacts] of byRepo) {
+    const marker = cg.followUpMarker(opts.taskId, repo);
+    const prior = existing.find((m) => m.taskBody.includes(marker));
+    if (prior) {
+      ids.push(prior.taskId);
+      continue;
+    }
+    try {
+      // Manual dispatch: the operator decides when (and whether) the
+      // consumer repo is touched; auto-queue skips manual tasks.
+      const task = createTask({
+        title: `Update ${repo} for API change in ${opts.producer}`,
+        body: cg.followUpTaskBody({
+          sourceTaskId: opts.taskId,
+          sourceTaskTitle: opts.taskTitle,
+          producer: opts.producer,
+          consumer: repo,
+          impacts,
+          added: opts.result.added,
+        }),
+        app: repo,
+        dispatch: "manual",
+      });
+      ids.push(task.id);
+      created.push(task.id);
+    } catch (err) {
+      logError("contract", "could not open follow-up task", err, { taskId: opts.taskId, repo });
+    }
+  }
+  if (created.length > 0) {
+    try {
+      const { sendTelegramRaw, escapeMarkdownV2 } = await import("./telegramNotifier");
+      await sendTelegramRaw(
+        `🔗 ${escapeMarkdownV2(opts.taskId)}: ${escapeMarkdownV2(opts.result.reason)}\. ` +
+          `Follow\-up task\(s\) ${escapeMarkdownV2(created.join(", "))} wait for you to start them\.`,
+      );
+    } catch {
+      // Telegram is optional.
+    }
+  }
+  return ids;
+}
+
 // Allow-list, deliberately not a deny-list: a recorded verdict may be replayed
 // as a skip ONLY if it is named `true` here. `broken` and `crashed` are the
 // verdicts this gate answers with "blocked" further down, so replaying either
@@ -667,6 +794,7 @@ const GATE_SEQUENCE: Array<[name: string, gate: (ctx: PostExitContext) => Promis
   ["verify", runVerifyChainGate],
   ["preflight", runPreflightGate],
   ["claim", runClaimGate],
+  ["contract", runContractGate],
   ["style", runStyleCriticGate],
   ["semantic", runSemanticVerifierGate],
 ];

@@ -12,7 +12,7 @@ import { SEMANTIC_VERIFIER_ROLE } from "./semanticVerifier";
  * gate's own agent sessions cost.
  */
 
-export const GATES = ["verify", "preflight", "claim", "style", "semantic"] as const;
+export const GATES = ["verify", "preflight", "claim", "contract", "style", "semantic"] as const;
 export type GateName = (typeof GATES)[number];
 
 type Outcome = "pass" | "block" | "skipped" | "crashed";
@@ -78,6 +78,17 @@ function outcomesOf(run: Run): Array<{ gate: GateName; outcome: Outcome; retry: 
       gate,
       outcome: v.verdict === "pass" ? "pass" : v.verdict === "skipped" ? "skipped" : v.verdict === "crashed" ? "crashed" : "block",
       retry: !!v.retryScheduled,
+      durationMs: v.durationMs || 0,
+    });
+  }
+  if (run.contract) {
+    const v = run.contract;
+    // In "warn" mode a drift does not hold the commit, but it is still the
+    // gate flagging the run — which is what the block rate measures.
+    out.push({
+      gate: "contract",
+      outcome: v.verdict === "drift" ? "block" : v.verdict === "skipped" ? "skipped" : "pass",
+      retry: false,
       durationMs: v.durationMs || 0,
     });
   }

@@ -257,6 +257,19 @@ function AgentNode({
                 {run.confidence.heldAt ? "⏸ " : ""}{run.confidence.score}
               </span>
             )}
+            {run.contract?.verdict === "drift" && (
+              <span
+                className="text-[9px] font-mono font-semibold px-1 py-px rounded bg-warning/20 text-warning"
+                title={
+                  `API contract: ${run.contract.reason}` +
+                  (run.contract.followUpTaskIds?.length
+                    ? `\nFollow-up: ${run.contract.followUpTaskIds.join(", ")}`
+                    : "")
+                }
+              >
+                API
+              </span>
+            )}
             {run.mergeNotPushed && (
               <span
                 className="text-[9px] font-mono font-semibold px-1 py-px rounded bg-warning/20 text-warning"
