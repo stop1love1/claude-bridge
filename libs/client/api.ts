@@ -31,6 +31,7 @@ import type {
 } from "../workflowStore";
 import type { SchedulerStatus } from "../scheduler";
 import type { GateStatsReport } from "../gateStats";
+import type { LessonSuggestion } from "../lessons";
 import type { ActivePipelineRun } from "../pipelineEngine";
 
 
@@ -189,6 +190,10 @@ export const api = {
   allSessions: () => req<SessionSummary[]>("/sessions/all"),
   usage: (force = false) => req<UsageSnapshot>(force ? "/usage?force=1" : "/usage"),
   gateStats: (days = 30) => req<GateStatsReport>(`/bridge/gate-stats?days=${days}`),
+  lessons: () =>
+    req<{ suggestions: LessonSuggestion[]; accepted: Array<{ app: string; rules: string[] }> }>("/lessons"),
+  decideLesson: (body: { id: string; action: "accept" | "dismiss"; rule?: string } | { action: "remove"; app: string; rule: string }) =>
+    req<unknown>("/lessons", { method: "POST", body: JSON.stringify(body) }),
   sendMessage: (
     sessionId: string,
     body: { message: string; repo: string; settings?: ChatSettings },

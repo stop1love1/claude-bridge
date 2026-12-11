@@ -23,6 +23,7 @@ import { HeaderShell } from "../_components/HeaderShell";
 import { useToast } from "../_components/Toasts";
 import { EmptyState } from "../_components/ui/empty-state";
 import { GateEfficacy } from "./GateEfficacy";
+import { LearnedRules } from "./LearnedRules";
 
 function fmt(n: number): string {
   return n.toLocaleString();
@@ -195,6 +196,7 @@ export default function UsagePage() {
           {/* From the bridge's own task history — shown whether or not
               Claude Code's stats cache exists. */}
           <GateEfficacy />
+          <LearnedRules />
 
           {loading && !snap ? (
             <div className="space-y-2">

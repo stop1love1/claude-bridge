@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BRIDGE_LOGIC_DIR } from "./paths";
+import { loadLearnedRules } from "./lessons";
 
 const HOUSE_RULES_CAP_BYTES = 32 * 1024;
 
@@ -23,10 +24,15 @@ export function loadAppHouseRules(appPath: string): string | null {
   return safeReadCapped(join(appPath, ".bridge", "house-rules.md"));
 }
 
-export function loadHouseRules(appPath: string | null): string | null {
+/**
+ * `appName` adds the rules the operator accepted from repeated gate
+ * failures (libs/lessons.ts), stored bridge-side per app.
+ */
+export function loadHouseRules(appPath: string | null, appName?: string | null): string | null {
   const global = loadGlobalHouseRules();
   const perApp = appPath ? loadAppHouseRules(appPath) : null;
-  if (!global && !perApp) return null;
+  const learned = loadLearnedRules(appName);
+  if (!global && !perApp && !learned) return null;
   const parts: string[] = [];
   if (global) {
     parts.push("### Global", "", global);
@@ -34,6 +40,16 @@ export function loadHouseRules(appPath: string | null): string | null {
   if (perApp) {
     if (parts.length > 0) parts.push("", "---", "");
     parts.push("### App-specific", "", perApp);
+  }
+  if (learned) {
+    if (parts.length > 0) parts.push("", "---", "");
+    parts.push(
+      "### Learned from repeated gate failures",
+      "",
+      "The operator accepted each of these after the same failure blocked several tasks in this app.",
+      "",
+      learned,
+    );
   }
   return parts.join("\n");
 }

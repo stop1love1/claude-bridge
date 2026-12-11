@@ -111,7 +111,7 @@ export async function runAgentGate(
     };
   }
 
-  const houseRules = loadHouseRules(app.path);
+  const houseRules = loadHouseRules(app.path, app.name);
   const memoryEntries = topMemoryEntries(app.path);
   const symbolIndex = ensureFreshSymbolIndex(
     app.name,

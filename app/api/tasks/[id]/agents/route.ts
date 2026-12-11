@@ -485,7 +485,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
 
   const contextBlock = await buildRepoContextBlock(spawnCwd);
 
-  const houseRules = loadHouseRules(app?.path ?? null);
+  const houseRules = loadHouseRules(app?.path ?? null, app?.name ?? null);
   const memoryEntries = topMemoryEntries(app?.path ?? null);
   const playbookBody = loadPlaybook(role);
   const verifyHint = app?.verify ?? null;
