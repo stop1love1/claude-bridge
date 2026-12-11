@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
       ...(body.settings ?? {}),
       mode: body.settings?.mode ?? "default",
     };
-    const settingsPath = writeSessionSettings(freeSessionSettingsPath(sessionId));
+    const settingsPath = writeSessionSettings(freeSessionSettingsPath(sessionId), cwd);
     const { child } = spawnFreeSession(cwd, body.prompt.trim(), effectiveSettings, settingsPath, sessionId);
     const failure = await waitEarlyFailure(child, 1500);
     if (failure) {

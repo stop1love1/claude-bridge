@@ -511,7 +511,7 @@ export async function spawnSemanticVerifierRetry(args: {
   let childHandle;
   let retryRun: Run;
   try {
-    const settingsPath = writeSessionSettings(freeSessionSettingsPath(sessionId));
+    const settingsPath = writeSessionSettings(freeSessionSettingsPath(sessionId), spawnCwd);
     childHandle = spawnFreeSession(
       spawnCwd,
       retryPrompt,

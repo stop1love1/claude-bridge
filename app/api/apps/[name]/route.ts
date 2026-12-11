@@ -9,11 +9,13 @@ import {
   updateAppGitSettings,
   updateAppQuality,
   updateAppRetry,
+  updateAppSandbox,
   updateAppRoleModels,
   updateAppVerify,
   type AppGitSettings,
   type AppQuality,
   type AppRetry,
+  type AppSandbox,
   type AppVerify,
   type GitBranchMode,
   type GitIntegrationMode,
@@ -21,6 +23,7 @@ import {
 import { migrateTaskApp } from "@/libs/tasksStore";
 import { MAX_RETRY_PER_GATE } from "@/libs/retryLadder";
 import { isValidModel } from "@/libs/validate";
+import { isValidSandboxDomain } from "@/libs/sandbox";
 
 export const dynamic = "force-dynamic";
 
@@ -37,6 +40,7 @@ interface PatchBody {
   quality?: Partial<AppQuality>;
   retry?: Partial<Record<keyof AppRetry, number | null>>;
   roleModels?: Record<string, string | null>;
+  sandbox?: AppSandbox | null;
 }
 
 /** A base role name as `resolveRole()` reports it, or the "*" wildcard. */
@@ -92,14 +96,15 @@ export async function PATCH(
   const roleModelsPatch = body.roleModels;
   const hasRoleModels =
     !!roleModelsPatch && typeof roleModelsPatch === "object" && !Array.isArray(roleModelsPatch);
+  const hasSandbox = Object.prototype.hasOwnProperty.call(body, "sandbox");
   if (
     !hasName && !hasDescription && !hasGit && !hasVerify && !hasQuality && !hasRetry &&
-    !hasRoleModels
+    !hasRoleModels && !hasSandbox
   ) {
     return NextResponse.json(
       {
         error:
-          "patch is empty (expected name, description, git, verify, quality, retry, or roleModels)",
+          "patch is empty (expected name, description, git, verify, quality, retry, roleModels, or sandbox)",
       },
       { status: 400 },
     );
@@ -278,6 +283,34 @@ export async function PATCH(
       sanitized[key] = Math.floor(v);
     }
     const updated = updateAppRetry(currentName, sanitized);
+    if (!updated) return NextResponse.json({ error: "not found" }, { status: 404 });
+  }
+
+  if (hasSandbox) {
+    const sb = body.sandbox;
+    if (sb !== null && (typeof sb !== "object" || Array.isArray(sb))) {
+      return NextResponse.json({ error: "sandbox must be an object or null" }, { status: 400 });
+    }
+    if (sb) {
+      if (sb.enabled !== undefined && typeof sb.enabled !== "boolean") {
+        return NextResponse.json({ error: "sandbox.enabled must be a boolean" }, { status: 400 });
+      }
+      if (sb.allowLocalBinding !== undefined && typeof sb.allowLocalBinding !== "boolean") {
+        return NextResponse.json({ error: "sandbox.allowLocalBinding must be a boolean" }, { status: 400 });
+      }
+      if (sb.allowedDomains !== undefined) {
+        const bad = !Array.isArray(sb.allowedDomains)
+          ? "(not an array)"
+          : sb.allowedDomains.find((d) => typeof d !== "string" || !isValidSandboxDomain(d.trim()));
+        if (bad !== undefined) {
+          return NextResponse.json(
+            { error: `sandbox.allowedDomains: invalid host ${JSON.stringify(bad)} (use example.com or *.example.com)` },
+            { status: 400 },
+          );
+        }
+      }
+    }
+    const updated = updateAppSandbox(currentName, sb ?? null);
     if (!updated) return NextResponse.json({ error: "not found" }, { status: 404 });
   }
 

@@ -109,6 +109,12 @@ export interface AppVerify {
   format?: string;
 }
 
+export interface AppSandbox {
+  enabled?: boolean;
+  allowedDomains?: string[];
+  allowLocalBinding?: boolean;
+}
+
 export interface AppQuality {
   critic?: boolean;
   verifier?: boolean;
@@ -141,6 +147,7 @@ export interface App {
    * wildcard; absent means "no pin", i.e. the CLI default.
    */
   roleModels?: Record<string, string>;
+  sandbox?: AppSandbox;
 }
 
 export interface RoleSpec {

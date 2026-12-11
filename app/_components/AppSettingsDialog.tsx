@@ -134,6 +134,15 @@ export function AppSettingsDialog({ app, onClose, onSaved }: AppSettingsDialogPr
   const [description, setDescription] = useState<string>(app?.description ?? "");
   const [git, setGit] = useState<AppGitSettings | null>(app?.git ? { ...app.git } : null);
   const [retry, setRetry] = useState<AppRetry>(app?.retry ?? {});
+  const [sbEnabled, setSbEnabled] = useState<boolean>(app?.sandbox?.enabled === true);
+  const [sbDomains, setSbDomains] = useState<string>((app?.sandbox?.allowedDomains ?? []).join("\n"));
+  const [sbLocalBinding, setSbLocalBinding] = useState<boolean>(app?.sandbox?.allowLocalBinding !== false);
+  const [sbSupport, setSbSupport] = useState<Awaited<ReturnType<typeof api.sandboxSupport>> | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    api.sandboxSupport().then((s) => { if (!cancelled) setSbSupport(s); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
   const [contractMode, setContractMode] = useState<"off" | "warn" | "block">(
     app?.quality?.contract ?? "warn",
   );
@@ -212,8 +221,14 @@ export function AppSettingsDialog({ app, onClose, onSaved }: AppSettingsDialogPr
     (k) => (originalRoleModels[k] ?? null) !== (roleModels[k] ?? null),
   );
   const contractDirty = contractMode !== (app.quality?.contract ?? "warn");
+  const sbDomainList = sbDomains.split(/[\s,]+/).map((d) => d.trim().toLowerCase()).filter(Boolean);
+  const sandboxDirty =
+    sbEnabled !== (app.sandbox?.enabled === true) ||
+    sbLocalBinding !== (app.sandbox?.allowLocalBinding !== false) ||
+    sbDomainList.join(",") !== (app.sandbox?.allowedDomains ?? []).join(",");
   const dirty =
-    nameDirty || descriptionDirty || gitDirty || retryDirty || roleModelsDirty || contractDirty;
+    nameDirty || descriptionDirty || gitDirty || retryDirty || roleModelsDirty || contractDirty ||
+    sandboxDirty;
 
   const submit = async () => {
     if (!APP_NAME_RE.test(trimmedName)) {
@@ -259,6 +274,13 @@ export function AppSettingsDialog({ app, onClose, onSaved }: AppSettingsDialogPr
         patch.retry = next;
       }
       if (contractDirty) patch.quality = { contract: contractMode };
+      if (sandboxDirty) {
+        patch.sandbox = {
+          enabled: sbEnabled,
+          allowedDomains: sbDomainList,
+          allowLocalBinding: sbLocalBinding,
+        };
+      }
       if (roleModelsDirty) {
         // Only the keys that actually changed travel; a key whose pin was
         // cleared is sent as null so the server deletes it.
@@ -465,6 +487,62 @@ export function AppSettingsDialog({ app, onClose, onSaved }: AppSettingsDialogPr
                   />
                 )}
               </div>
+            )}
+          </fieldset>
+
+          <fieldset className="grid gap-2 border-t border-border pt-3">
+            <legend className="text-xs font-medium text-foreground mb-1">
+              Sandbox
+            </legend>
+            <label className="flex items-start gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={sbEnabled}
+                onChange={(e) => setSbEnabled(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                <span className="font-medium">Run agents&apos; shell commands in an OS sandbox</span>
+                <span className="block text-[11px] text-muted-foreground">
+                  Claude Code&apos;s sandbox: commands can write only inside the working tree and reach
+                  only the hosts below. Commands that cannot be sandboxed are refused, not run unconfined.
+                </span>
+              </span>
+            </label>
+            {sbEnabled && sbSupport && !sbSupport.available && (
+              <p className="text-[11px] text-destructive">
+                This machine has no working sandbox backend (missing: {sbSupport.missing.join(", ")}).
+                With the sandbox on, agents&apos; shell commands in this app will be refused until it is installed
+                {sbSupport.platform === "linux" ? " (e.g. apt install bubblewrap socat)" : ""}.
+              </p>
+            )}
+            {sbEnabled && (
+              <>
+                <Label htmlFor="sb-domains" className="text-[11px]">
+                  Extra allowed hosts (one per line; *.example.com allowed)
+                </Label>
+                <Textarea
+                  id="sb-domains"
+                  value={sbDomains}
+                  onChange={(e) => setSbDomains(e.target.value)}
+                  rows={3}
+                  className="text-xs font-mono"
+                  placeholder="api.example.com"
+                />
+                {sbSupport && (
+                  <span className="text-[10.5px] text-muted-foreground">
+                    Always allowed: {sbSupport.defaultDomains.join(", ")}
+                  </span>
+                )}
+                <label className="flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={sbLocalBinding}
+                    onChange={(e) => setSbLocalBinding(e.target.checked)}
+                  />
+                  Allow binding local ports (dev servers, test runners)
+                </label>
+              </>
             )}
           </fieldset>
 

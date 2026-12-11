@@ -144,6 +144,18 @@ export type AppRoleModels = Record<string, string>;
 
 export const ROLE_MODELS_WILDCARD = "*";
 
+/**
+ * OS sandbox for this app's child agents (libs/sandbox.ts). Absent or
+ * `enabled: false` keeps today's behaviour: no sandbox.
+ */
+export interface AppSandbox {
+  enabled?: boolean;
+  /** Extra hosts on top of DEFAULT_SANDBOX_DOMAINS; `*.example.com` allowed. */
+  allowedDomains?: string[];
+  /** Let commands bind local ports (dev servers, test runners). Default true. */
+  allowLocalBinding?: boolean;
+}
+
 export interface App {
   name: string;
   path: string;
@@ -158,6 +170,7 @@ export interface App {
   memory: AppMemory;
   dispatch: AppDispatch;
   capabilities: string[];
+  sandbox?: AppSandbox;
   roleModels?: AppRoleModels;
 }
 
@@ -175,6 +188,7 @@ export interface ManifestAppEntry {
   memory?: AppMemory;
   dispatch?: AppDispatch;
   roleModels?: AppRoleModels;
+  sandbox?: AppSandbox;
 }
 
 export interface BridgeManifest {

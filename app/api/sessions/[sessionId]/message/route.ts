@@ -133,7 +133,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       // ALLOW_BYPASS fallback above: a client that simply omits settings must
       // not end up silently auto-approving every tool call in the session.
       setSessionBypass(sessionId, settings?.mode === "bypassPermissions");
-      const settingsPath = writeSessionSettings(freeSessionSettingsPath(sessionId));
+      const settingsPath = writeSessionSettings(freeSessionSettingsPath(sessionId), cwd);
       const file = join(projectDirFor(cwd), `${sessionId}.jsonl`);
 
       if (existsSync(file) && isAlive(sessionId)) {

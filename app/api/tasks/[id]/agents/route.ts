@@ -61,6 +61,7 @@ import {
 } from "@/libs/permissionStore";
 import { logError, logWarn } from "@/libs/log";
 import { enforceBudget, isBudgetExceeded } from "@/libs/budget";
+import { sandboxSupport } from "@/libs/sandbox";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 200;
@@ -276,6 +277,24 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       { error: `unknown repo: ${repo}` },
       { status: 400 },
     );
+  }
+
+  // A sandboxed app on a host without a sandbox backend: Claude Code would
+  // refuse to start (failIfUnavailable), which the lifecycle would read as a
+  // crash and retry. Say why up front instead.
+  if (getApp(repo)?.sandbox?.enabled) {
+    const support = sandboxSupport();
+    if (!support.available) {
+      return NextResponse.json(
+        {
+          error: "sandbox unavailable",
+          reason:
+            `app "${repo}" runs agents in a sandbox, but this host is missing: ${support.missing.join(", ")}. ` +
+            "Install it (Linux: apt install bubblewrap socat) or turn the sandbox off in App settings.",
+        },
+        { status: 409 },
+      );
+    }
   }
 
   {
@@ -578,7 +597,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     }
   }
 
-  const settingsPath = writeSessionSettings(freeSessionSettingsPath(sessionId));
+  const settingsPath = writeSessionSettings(freeSessionSettingsPath(sessionId), spawnCwd);
 
   // Snapshot the tree before the child can touch it. Everything already dirty
   // here belongs to a sibling that ran earlier in this task — the bridge only
@@ -1217,7 +1236,7 @@ async function handleResume(args: {
 
   let child;
   try {
-    const settingsPath = writeSessionSettings(freeSessionSettingsPath(prior.sessionId));
+    const settingsPath = writeSessionSettings(freeSessionSettingsPath(prior.sessionId), spawnCwd);
 
     const resumePrompt = buildResumePrompt({
       taskId,

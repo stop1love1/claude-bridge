@@ -9,6 +9,7 @@ import type {
   AppQuality,
   AppRetry,
   AppRoleModels,
+  AppSandbox,
   AppVerify,
 } from "./types";
 import {
@@ -22,6 +23,7 @@ import {
 import {
   isValidAppName,
   loadApps,
+  normalizeSandbox,
   normalizeStringList,
   normalizeVerify,
   resolveAppPath,
@@ -392,4 +394,20 @@ export function renameApp(
   apps.sort((a, b) => a.name.localeCompare(b.name));
   saveApps(apps);
   return { ok: true, app: target };
+}
+
+/**
+ * Replace the app's sandbox settings. `null` (or `enabled: false` with no
+ * other field) removes the block, restoring the unsandboxed default.
+ */
+export function updateAppSandbox(name: string, sandbox: AppSandbox | null): App | null {
+  if (!isValidAppName(name)) return null;
+  const apps = loadApps();
+  const target = apps.find((a) => a.name === name);
+  if (!target) return null;
+  const next = sandbox ? normalizeSandbox(sandbox) : undefined;
+  if (next) target.sandbox = next;
+  else delete target.sandbox;
+  saveApps(apps);
+  return target;
 }

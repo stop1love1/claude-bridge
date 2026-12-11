@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { BRIDGE_ROOT } from "../paths";
+import { isValidSandboxDomain } from "../sandbox";
 import {
   BRIDGE_JSON,
   onBridgeManifestWrite,
@@ -9,6 +10,7 @@ import {
   updateBridgeManifest,
 } from "../bridgeManifest";
 import type {
+  AppSandbox,
   App,
   AppDispatch,
   AppGitSettings,
@@ -211,6 +213,22 @@ const SPECULATIVE_MAX_N = 4;
 const SPECULATIVE_DEFAULT_N = 2;
 const SPECULATIVE_DEFAULT_ROLES: readonly string[] = ["coder"];
 
+export function normalizeSandbox(raw: unknown): AppSandbox | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const out: AppSandbox = {};
+  if (r.enabled === true) out.enabled = true;
+  if (Array.isArray(r.allowedDomains)) {
+    const list = r.allowedDomains
+      .filter((d): d is string => typeof d === "string")
+      .map((d) => d.trim().toLowerCase())
+      .filter((d) => d && isValidSandboxDomain(d));
+    if (list.length) out.allowedDomains = [...new Set(list)].slice(0, 100);
+  }
+  if (r.allowLocalBinding === false) out.allowLocalBinding = false;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function normalizeDispatch(raw: unknown): AppDispatch {
   if (!raw || typeof raw !== "object") return { ...DEFAULT_APP_DISPATCH };
   const r = raw as { speculative?: unknown };
@@ -370,6 +388,7 @@ function parseAppsFromManifest(parsed: Partial<BridgeManifest> | Record<string, 
     const retryRaw = (raw as { retry?: unknown }).retry;
     const memoryRaw = (raw as { memory?: unknown }).memory;
     const dispatchRaw = (raw as { dispatch?: unknown }).dispatch;
+    const sandbox = normalizeSandbox((raw as { sandbox?: unknown }).sandbox);
     const roleModels = normalizeRoleModels((raw as { roleModels?: unknown }).roleModels);
     if (!isValidAppName(name)) continue;
     if (typeof rawPath !== "string" || !rawPath.trim()) continue;
@@ -388,6 +407,7 @@ function parseAppsFromManifest(parsed: Partial<BridgeManifest> | Record<string, 
       memory: normalizeMemory(memoryRaw),
       dispatch: normalizeDispatch(dispatchRaw),
       ...(roleModels ? { roleModels } : {}),
+      ...(sandbox ? { sandbox } : {}),
     });
   }
   out.sort((a, b) => a.name.localeCompare(b.name));
@@ -425,6 +445,8 @@ export function serializeApps(apps: App[]): string {
       if (dispatch) entry.dispatch = dispatch;
       const roleModels = serializeRoleModels(a.roleModels);
       if (roleModels) entry.roleModels = roleModels;
+    const sandbox = normalizeSandbox(a.sandbox);
+    if (sandbox) entry.sandbox = sandbox;
       return entry;
     }),
   };
@@ -480,6 +502,8 @@ export function saveApps(apps: App[]): void {
     if (dispatch) entry.dispatch = dispatch;
     const roleModels = serializeRoleModels(a.roleModels);
     if (roleModels) entry.roleModels = roleModels;
+    const sandbox = normalizeSandbox(a.sandbox);
+    if (sandbox) entry.sandbox = sandbox;
     return entry;
   });
   updateBridgeManifest((m) => ({

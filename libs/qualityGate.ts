@@ -165,7 +165,7 @@ export async function runAgentGate(
     model: model ?? null,
   });
 
-  const settingsPath = writeSessionSettings(freeSessionSettingsPath(sessionId));
+  const settingsPath = writeSessionSettings(freeSessionSettingsPath(sessionId), opts.appPath);
   let childHandle;
   try {
     childHandle = spawnFreeSession(

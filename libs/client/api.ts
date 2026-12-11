@@ -190,6 +190,8 @@ export const api = {
   allSessions: () => req<SessionSummary[]>("/sessions/all"),
   usage: (force = false) => req<UsageSnapshot>(force ? "/usage?force=1" : "/usage"),
   gateStats: (days = 30) => req<GateStatsReport>(`/bridge/gate-stats?days=${days}`),
+  sandboxSupport: () =>
+    req<{ available: boolean; platform: string; missing: string[]; defaultDomains: string[] }>("/bridge/sandbox"),
   lessons: () =>
     req<{ suggestions: LessonSuggestion[]; accepted: Array<{ app: string; rules: string[] }> }>("/lessons"),
   decideLesson: (body: { id: string; action: "accept" | "dismiss"; rule?: string } | { action: "remove"; app: string; rule: string }) =>
@@ -308,6 +310,7 @@ export const api = {
       git?: Partial<AppGitSettings>;
       retry?: Partial<Record<keyof AppRetry, number | null>>;
       quality?: { contract?: "off" | "warn" | "block" };
+      sandbox?: { enabled?: boolean; allowedDomains?: string[]; allowLocalBinding?: boolean } | null;
       /** Key: base role name or "*". Value: a model, or null to clear the pin. */
       roleModels?: Record<string, string | null>;
     },

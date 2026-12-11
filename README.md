@@ -280,6 +280,7 @@ model-agnostic, repo-agnostic, tracker-agnostic.
 ### Later
 
 - [ ] Multi-LLM support — Claude + GPT, Gemini, Grok, DeepSeek, OpenRouter, and local models (Ollama / vLLM) behind one loop
+- [x] Per-app OS sandbox for children's shell commands (Claude Code's sandbox: bubblewrap + socat on Linux, Seatbelt on macOS) — writes confined to the working tree plus package caches, network limited to an allowlist, fails closed when the host has no backend. App settings → Sandbox.
 - [ ] Sandboxed execution — each child in an ephemeral Docker/VM with declared scope
 - [ ] Policy engine — declarative invariants enforced by the verify chain
 - [ ] Long-horizon autonomous mode — hand over a goal, the bridge backplans and ships PRs on top of the auto-queue

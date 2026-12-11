@@ -167,7 +167,7 @@ export async function spawnRetry(
 
   let child;
   try {
-    const settingsPath = writeSessionSettings(freeSessionSettingsPath(sessionId));
+    const settingsPath = writeSessionSettings(freeSessionSettingsPath(sessionId), spawnCwd);
     child = resumeClaude(
       spawnCwd,
       sessionId,
